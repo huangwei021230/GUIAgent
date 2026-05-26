@@ -1,8 +1,10 @@
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
 
 from guiagent.adapters import MobiAgentDeviceAdapter
-from guiagent.controllers import OpenHarmonyHdcController
+from guiagent.controllers import OpenHarmonyHdcController, TcpHdcConnectionStrategy
 
 
 class FakeHdcController(OpenHarmonyHdcController):
@@ -106,6 +108,55 @@ class OpenHarmonyHdcControllerTest(unittest.TestCase):
                 self.assertEqual(image.format, "JPEG")
         finally:
             target.unlink(missing_ok=True)
+
+    def test_list_targets_does_not_scope_to_target(self):
+        calls = []
+
+        def fake_run(command, **kwargs):
+            calls.append(command)
+            return SimpleNamespace(returncode=0, stdout="SERIAL\n", stderr="")
+
+        controller = OpenHarmonyHdcController(device_id="SERIAL", hdc_path="hdc", auto_connect=False)
+        with patch("guiagent.controllers.openharmony_hdc.subprocess.run", side_effect=fake_run):
+            self.assertEqual(controller.list_targets(), "SERIAL")
+
+        self.assertEqual(calls[-1], ["hdc", "list", "targets"])
+
+    def test_tcp_strategy_connects_without_target_then_sets_target(self):
+        calls = []
+
+        def fake_run(command, **kwargs):
+            calls.append(command)
+            return SimpleNamespace(returncode=0, stdout="connected", stderr="")
+
+        controller = OpenHarmonyHdcController(
+            hdc_path="hdc",
+            connection_mode="tcp",
+            tcp_host="192.168.60.50",
+            tcp_port=8710,
+        )
+        with patch("guiagent.controllers.openharmony_hdc.subprocess.run", side_effect=fake_run):
+            controller.shell(["echo", "ok"])
+
+        self.assertEqual(calls[0], ["hdc", "tconn", "192.168.60.50:8710"])
+        self.assertEqual(calls[1], ["hdc", "-t", "192.168.60.50:8710", "shell", "echo", "ok"])
+
+    def test_tcp_strategy_can_enable_tmode_from_usb_first(self):
+        calls = []
+
+        def fake_run(command, **kwargs):
+            calls.append(command)
+            return SimpleNamespace(returncode=0, stdout="ok", stderr="")
+
+        controller = OpenHarmonyHdcController(device_id="USB123", hdc_path="hdc", auto_connect=False)
+        strategy = TcpHdcConnectionStrategy(host="192.168.60.50", port=8710, enable_from_usb=True)
+        with patch("guiagent.controllers.openharmony_hdc.subprocess.run", side_effect=fake_run):
+            with patch("guiagent.controllers.openharmony_hdc.time.sleep"):
+                strategy.ensure_connected(controller)
+
+        self.assertEqual(calls[0], ["hdc", "-t", "USB123", "tmode", "port", "8710"])
+        self.assertEqual(calls[1], ["hdc", "tconn", "192.168.60.50:8710"])
+        self.assertEqual(controller.device_id, "192.168.60.50:8710")
 
 
 if __name__ == "__main__":

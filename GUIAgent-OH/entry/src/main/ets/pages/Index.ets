@@ -7,10 +7,11 @@ const ROOT_COMPONENT_ID = 'agent-root';
 @Entry
 @Component
 struct Index {
-  @State serverUrl: string = 'ws://192.168.x.x:8766/agent';
+  @State serverUrl: string = 'ws://192.168.60.126:8766/agent';
   @State status: string = 'disconnected';
   @State logs: string[] = ['GUIAgent local agent ready'];
   private client?: AgentClient;
+  private autoConnectTimer: number = -1;
 
   aboutToAppear(): void {
     const context = getContext(this) as common.UIAbilityContext;
@@ -23,9 +24,16 @@ struct Index {
         this.status = value;
       }
     );
+    this.autoConnectTimer = setTimeout(() => {
+      this.connectServer();
+    }, 500);
   }
 
   aboutToDisappear(): void {
+    if (this.autoConnectTimer >= 0) {
+      clearTimeout(this.autoConnectTimer);
+      this.autoConnectTimer = -1;
+    }
     this.client?.close();
   }
 
@@ -37,6 +45,22 @@ struct Index {
 
   private errorText(err: Error): string {
     return err.message ? err.message : JSON.stringify(err);
+  }
+
+  private connectServer(): void {
+    const url = this.serverUrl.trim();
+    if (url.length === 0) {
+      this.status = 'error';
+      this.appendLog('connect failed: server url is empty');
+      return;
+    }
+    if (url.includes('127.0.0.1') || url.includes('localhost')) {
+      this.appendLog('127.0.0.1 points to this device. Use the PC LAN IP when the server runs on PC.');
+    }
+    this.client?.connect(url).catch((err: Error) => {
+      this.status = 'error';
+      this.appendLog(`connect failed ${this.errorText(err)}`);
+    });
   }
 
   build() {
@@ -64,25 +88,18 @@ struct Index {
           .height(40)
           .layoutWeight(1)
           .onClick(() => {
-            const url = this.serverUrl.trim();
-            if (url.length === 0) {
-              this.status = 'error';
-              this.appendLog('connect failed: server url is empty');
-              return;
-            }
-            if (url.includes('127.0.0.1') || url.includes('localhost')) {
-              this.appendLog('127.0.0.1 points to this device. Use the PC LAN IP when the server runs on PC.');
-            }
-            this.client?.connect(url).catch((err: Error) => {
-              this.status = 'error';
-              this.appendLog(`connect failed ${this.errorText(err)}`);
-            });
+            this.connectServer();
           })
         Button('Send Shot')
           .height(40)
           .layoutWeight(1)
           .onClick(() => {
-            this.client?.sendScreenshot().catch((err: Error) => {
+            this.appendLog('send shot clicked');
+            if (!this.client) {
+              this.appendLog('send shot skipped: agent client is not ready');
+              return;
+            }
+            this.client.sendScreenshot().catch((err: Error) => {
               this.appendLog(`screenshot failed ${JSON.stringify(err)}`);
             });
           })
@@ -99,10 +116,10 @@ struct Index {
         Text('Capabilities')
           .fontSize(15)
           .fontWeight(FontWeight.Medium)
-        Text('agent_ui_screenshot, start_app, wait, ping')
+        Text('global_ui_screenshot, agent_ui_screenshot, start_app, click, long_click, swipe, input, back, home, keyevent, wait, ping, native_input_control')
           .fontSize(13)
           .fontColor('#333333')
-        Text('Global screenshot and input injection return unsupported unless a privileged Accessibility/system executor is added.')
+        Text('Screen capture uses SDK 13 system API. Local control is request-driven through native OH_Input injection.')
           .fontSize(12)
           .fontColor('#666666')
       }

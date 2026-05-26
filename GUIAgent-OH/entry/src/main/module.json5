@@ -5,7 +5,7 @@
     "description": "$string:module_desc",
     "mainElement": "EntryAbility",
     "deviceTypes": [
-      "phone"
+      "default"
     ],
     "deliveryWithInstall": true,
     "installationFree": false,
@@ -13,6 +13,16 @@
       {
         "name": "ohos.permission.INTERNET",
         "reason": "$string:internet_permission_reason",
+        "usedScene": {
+          "abilities": [
+            "EntryAbility"
+          ],
+          "when": "always"
+        }
+      },
+      {
+        "name": "ohos.permission.CAPTURE_SCREEN",
+        "reason": "$string:screen_capture_permission_reason",
         "usedScene": {
           "abilities": [
             "EntryAbility"

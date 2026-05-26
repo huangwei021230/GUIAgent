@@ -15,6 +15,10 @@
     {
       "name": "internet_permission_reason",
       "value": "Connect to the GUI-Agent server and upload local UI state."
+    },
+    {
+      "name": "screen_capture_permission_reason",
+      "value": "Capture the current device screen and upload it to the trusted GUI-Agent server for task execution."
     }
   ]
 }
