@@ -1,0 +1,3 @@
+[submodule "third-party/MobiAgent"]
+	path = third-party/MobiAgent
+	url = https://github.com/IPADS-SAI/MobiAgent.git

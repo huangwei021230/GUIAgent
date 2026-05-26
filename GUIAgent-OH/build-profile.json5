@@ -1,0 +1,56 @@
+{
+  "app": {
+    "signingConfigs": [
+      {
+        "name": "default",
+        "type": "HarmonyOS",
+        "material": {
+          "certpath": "/Users/boogiepop/.ohos/config/default_GUIAgent_zi1PohWm-iS6cbvQj7dWw1GHjmwCh-6o1pXOgkBdt6k=.cer",
+          "keyAlias": "debugKey",
+          "keyPassword": "0000001B04AFB4447A7D6D9DD0C99678EF02441E0D09BA0EB8BD51AB2DFBEB56528D0F2590E70B2CEFBE06",
+          "profile": "/Users/boogiepop/.ohos/config/default_GUIAgent_zi1PohWm-iS6cbvQj7dWw1GHjmwCh-6o1pXOgkBdt6k=.p7b",
+          "signAlg": "SHA256withECDSA",
+          "storeFile": "/Users/boogiepop/.ohos/config/default_GUIAgent_zi1PohWm-iS6cbvQj7dWw1GHjmwCh-6o1pXOgkBdt6k=.p12",
+          "storePassword": "0000001BA359F0F70CA372E7AC4D3F267E0E2ADECB5CF773647BD5555DAD685F154A6DB3F85A12857CB5CB"
+        }
+      }
+    ],
+    "products": [
+      {
+        "name": "default",
+        "signingConfig": "default",
+        "targetSdkVersion": "6.1.0(23)",
+        "compatibleSdkVersion": "5.0.0(12)",
+        "runtimeOS": "HarmonyOS",
+        "buildOption": {
+          "strictMode": {
+            "caseSensitiveCheck": true,
+            "useNormalizedOHMUrl": true
+          }
+        }
+      }
+    ],
+    "buildModeSet": [
+      {
+        "name": "debug",
+      },
+      {
+        "name": "release"
+      }
+    ]
+  },
+  "modules": [
+    {
+      "name": "entry",
+      "srcPath": "./entry",
+      "targets": [
+        {
+          "name": "default",
+          "applyToProducts": [
+            "default"
+          ]
+        }
+      ]
+    }
+  ]
+}

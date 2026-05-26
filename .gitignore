@@ -1,0 +1,31 @@
+# Secrets and local configuration
+.env
+.env.*
+!.env.example
+
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+.venv/
+venv/
+
+# GUI-Agent runtime artifacts
+data/
+logs/
+*.log
+*.png
+*.jpg
+*.jpeg
+*.webp
+
+# OS/editor noise
+.DS_Store
+.idea/
+.vscode/
+
