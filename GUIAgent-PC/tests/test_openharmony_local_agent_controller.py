@@ -62,6 +62,14 @@ class LocalAgentControllerTest(unittest.TestCase):
         self.assertEqual(self.sent[-1]["action"], "keyevent")
         self.assertEqual(self.sent[-1]["params"], {"key": "ENTER", "keyCode": 2054})
 
+    def test_browser_start_uses_installed_openharmony_bundle_and_ability(self):
+        self.controller.start_app("browser")
+        self.assertEqual(self.sent[-1]["action"], "start_app")
+        self.assertEqual(
+            self.sent[-1]["params"],
+            {"bundleName": "org.ohos.browser.cm", "abilityName": "MainAbility"},
+        )
+
     def test_input_uses_last_clicked_point(self):
         self.controller.click(10, 20)
         self.controller.input_text("openharmony.cn")

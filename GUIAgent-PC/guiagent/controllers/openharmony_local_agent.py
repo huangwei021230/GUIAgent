@@ -32,9 +32,9 @@ DEFAULT_APP_PACKAGES = {
     "设置": "com.ohos.settings",
     "settings": "com.ohos.settings",
     "Settings": "com.ohos.settings",
-    "浏览器": "com.huawei.hmos.browser",
-    "browser": "com.huawei.hmos.browser",
-    "Browser": "com.huawei.hmos.browser",
+    "浏览器": "org.ohos.browser.cm",
+    "browser": "org.ohos.browser.cm",
+    "Browser": "org.ohos.browser.cm",
     "天气": "com.huawei.hmsapp.totemweather",
     "weather": "com.huawei.hmsapp.totemweather",
     "图库": "com.ohos.photos",
@@ -47,6 +47,11 @@ DEFAULT_APP_PACKAGES = {
     "messages": "com.ohos.mms",
     "备忘录": "com.ohos.note",
     "notes": "com.ohos.note",
+}
+
+DEFAULT_APP_ABILITIES = {
+    "org.ohos.browser.cm": "MainAbility",
+    "com.huawei.hmos.browser": "MainAbility",
 }
 
 
@@ -63,8 +68,9 @@ class OpenHarmonyLocalAgentController:
     command_timeout: float = 30
     action_delay: float = 0.5
     app_packages: Mapping[str, str] = field(default_factory=lambda: dict(DEFAULT_APP_PACKAGES))
+    app_abilities: Mapping[str, str] = field(default_factory=lambda: dict(DEFAULT_APP_ABILITIES))
     screen_size: tuple[int, int] | None = None
-    default_ability: str = "EntryAbility"
+    default_ability: str = "MainAbility"
     _loop: asyncio.AbstractEventLoop | None = field(default=None, init=False, repr=False)
     _sender: CommandSender | None = field(default=None, init=False, repr=False)
     _pending: dict[str, _PendingCommand] = field(default_factory=dict, init=False, repr=False)
@@ -215,8 +221,9 @@ class OpenHarmonyLocalAgentController:
 
     def app_start(self, bundle_name: str, ability_name: str | None = None) -> None:
         params = {"bundleName": bundle_name}
-        if ability_name:
-            params["abilityName"] = ability_name
+        ability = ability_name or self.app_abilities.get(bundle_name) or self.default_ability
+        if ability:
+            params["abilityName"] = ability
         self._execute("start_app", params, timeout=max(self.command_timeout, 45))
         time.sleep(1.5)
 
