@@ -2,14 +2,6 @@
   "accessibilityCapabilities": [
     "retrieve",
     "gesture",
-    "keyEventObserver",
     "touchGuide"
-  ],
-  "accessibilityAbilityTypes": [
-    "generic"
-  ],
-  "accessibilityCapabilityRationale": "GUIAgent needs accessibility capabilities to execute trusted local GUI actions.",
-  "settingsAbility": "",
-  "isImportant": true,
-  "needHide": false
+  ]
 }

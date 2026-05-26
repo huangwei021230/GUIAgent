@@ -1,6 +1,7 @@
 import { common } from '@kit.AbilityKit';
 import { AgentClient } from '../agent/AgentClient';
 import { ActionExecutor } from '../agent/ActionExecutor';
+import { SystemInputExecutor } from '../agent/input/SystemInputExecutor';
 
 const ROOT_COMPONENT_ID = 'agent-root';
 
@@ -15,7 +16,7 @@ struct Index {
 
   aboutToAppear(): void {
     const context = getContext(this) as common.UIAbilityContext;
-    const executor = new ActionExecutor((want) => context.startAbility(want));
+    const executor = new ActionExecutor((want) => context.startAbility(want), new SystemInputExecutor());
     this.client = new AgentClient(
       executor,
       ROOT_COMPONENT_ID,
@@ -116,10 +117,10 @@ struct Index {
         Text('Capabilities')
           .fontSize(15)
           .fontWeight(FontWeight.Medium)
-        Text('global_ui_screenshot, agent_ui_screenshot, start_app, click, long_click, swipe, input, back, home, keyevent, wait, ping, native_input_control')
+        Text('global_ui_screenshot, agent_ui_screenshot, start_app, click, long_click, swipe, input, back, home, keyevent, wait, ping, system_input_control')
           .fontSize(13)
           .fontColor('#333333')
-        Text('Screen capture uses SDK 13 system API. Local control is request-driven through native OH_Input injection.')
+        Text('Screen capture uses SDK 13 system API. Local control is request-driven through system input event injection.')
           .fontSize(12)
           .fontColor('#666666')
       }

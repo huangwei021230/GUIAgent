@@ -31,6 +31,25 @@
           ],
           "when": "always"
         }
+      },
+      {
+        "name": "ohos.permission.INJECT_INPUT_EVENT",
+        "usedScene": {
+          "abilities": [
+            "EntryAbility"
+          ],
+          "when": "always"
+        }
+      },
+      {
+        "name": "ohos.permission.START_ABILITIES_FROM_BACKGROUND",
+        "usedScene": {
+          "abilities": [
+            "EntryAbility",
+            "GuiAgentAccessibilityAbility"
+          ],
+          "when": "always"
+        }
       }
     ],
     "pages": "$profile:main_pages",
@@ -72,11 +91,13 @@
       {
         "name": "GuiAgentAccessibilityAbility",
         "srcEntry": "./ets/accessibility/GuiAgentAccessibilityAbility.ets",
+        "description": "$string:EntryAbility_desc",
+        "label": "$string:EntryAbility_label",
         "type": "accessibility",
         "exported": false,
         "metadata": [
           {
-            "name": "ohos.extension.accessibility",
+            "name": "ohos.accessibleability",
             "resource": "$profile:accessibility_config"
           }
         ]
