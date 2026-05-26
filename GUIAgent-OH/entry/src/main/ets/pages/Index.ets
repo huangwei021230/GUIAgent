@@ -15,7 +15,7 @@ struct Index {
 
   aboutToAppear(): void {
     const context = getContext(this) as common.UIAbilityContext;
-    const executor = new ActionExecutor(context);
+    const executor = new ActionExecutor((want) => context.startAbility(want));
     this.client = new AgentClient(
       executor,
       ROOT_COMPONENT_ID,

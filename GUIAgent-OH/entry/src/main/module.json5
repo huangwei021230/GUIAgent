@@ -15,7 +15,8 @@
         "reason": "$string:internet_permission_reason",
         "usedScene": {
           "abilities": [
-            "EntryAbility"
+            "EntryAbility",
+            "GuiAgentAccessibilityAbility"
           ],
           "when": "always"
         }
@@ -25,7 +26,8 @@
         "reason": "$string:screen_capture_permission_reason",
         "usedScene": {
           "abilities": [
-            "EntryAbility"
+            "EntryAbility",
+            "GuiAgentAccessibilityAbility"
           ],
           "when": "always"
         }
@@ -64,6 +66,18 @@
           {
             "name": "ohos.extension.backup",
             "resource": "$profile:backup_config"
+          }
+        ]
+      },
+      {
+        "name": "GuiAgentAccessibilityAbility",
+        "srcEntry": "./ets/accessibility/GuiAgentAccessibilityAbility.ets",
+        "type": "accessibility",
+        "exported": false,
+        "metadata": [
+          {
+            "name": "ohos.extension.accessibility",
+            "resource": "$profile:accessibility_config"
           }
         ]
       }

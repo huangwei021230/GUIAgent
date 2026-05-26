@@ -1,17 +1,13 @@
-import { common, Want } from '@kit.AbilityKit';
+import { Want } from '@kit.AbilityKit';
 import {
   AgentCommand,
   AgentResult,
   JsonMap,
   StartAppPayload
 } from '../model/AgentProtocol';
-import { NativeInputController } from './NativeInputController';
+import { InputExecutor, Point } from './input/InputExecutor';
+import { LocalNativeInputExecutor } from './input/LocalNativeInputExecutor';
 import { ScreenProvider } from './ScreenProvider';
-
-interface Point {
-  x: number;
-  y: number;
-}
 
 interface SwipePayload {
   startX: number;
@@ -21,14 +17,14 @@ interface SwipePayload {
   speed: number;
 }
 
-interface NativeClickPayload {
+interface InputClickPayload {
   x: number;
   y: number;
   backend: string;
   code: number;
 }
 
-interface NativeLongClickPayload {
+interface InputLongClickPayload {
   x: number;
   y: number;
   durationMs: number;
@@ -36,7 +32,7 @@ interface NativeLongClickPayload {
   code: number;
 }
 
-interface NativeSwipePayload {
+interface InputSwipePayload {
   startX: number;
   startY: number;
   endX: number;
@@ -53,7 +49,7 @@ interface InputPayload {
   textLength: number;
 }
 
-interface NativeTextPayload {
+interface InputTextPayload {
   x: number;
   y: number;
   textLength: number;
@@ -66,7 +62,7 @@ interface KeyEventPayload {
   keyCode: number;
 }
 
-interface NativeKeyEventPayload {
+interface InputKeyEventPayload {
   key: string;
   keyCode: number;
   backend: string;
@@ -76,6 +72,7 @@ interface NativeKeyEventPayload {
 interface PingPayload {
   timestamp: number;
   nativeInputReady: boolean;
+  inputBackend: string;
 }
 
 function valueAsString(params: JsonMap | undefined, key: string): string {
@@ -105,13 +102,32 @@ function errorText(err: Object): string {
 
 export class ActionExecutor {
   private readonly screenProvider: ScreenProvider = new ScreenProvider();
-  private readonly context: common.UIAbilityContext;
+  private readonly startAbilityHandler: StartAbilityHandler;
+  private readonly inputExecutor: InputExecutor;
   private lastPoint: Point = { x: 360, y: 320 };
   private screenWidth: number = 720;
   private screenHeight: number = 1280;
 
-  constructor(context: common.UIAbilityContext) {
-    this.context = context;
+  constructor(startAbilityHandler: StartAbilityHandler, inputExecutor?: InputExecutor) {
+    this.startAbilityHandler = startAbilityHandler;
+    this.inputExecutor = inputExecutor ?? new LocalNativeInputExecutor();
+  }
+
+  getInputBackendName(): string {
+    return this.inputExecutor.name;
+  }
+
+  getCapabilities(): string {
+    const base = [
+      'global_ui_screenshot',
+      'agent_ui_screenshot',
+      'start_app',
+      'back',
+      'home',
+      'wait',
+      'ping'
+    ];
+    return base.concat(this.inputExecutor.capabilities).join(',');
   }
 
   async execute(command: AgentCommand, componentId: string): Promise<AgentResult> {
@@ -142,7 +158,8 @@ export class ActionExecutor {
         case 'ping':
           const payload: PingPayload = {
             timestamp: Date.now(),
-            nativeInputReady: true
+            nativeInputReady: this.inputExecutor.isReady(),
+            inputBackend: this.inputExecutor.name
           };
           return {
             ok: true,
@@ -186,9 +203,9 @@ export class ActionExecutor {
 
   private async click(params: JsonMap | undefined): Promise<AgentResult> {
     const point = valueAsPoint(params, this.lastPoint);
-    const status = NativeInputController.click(point.x, point.y);
+    const status = await this.inputExecutor.click(point);
     this.lastPoint = point;
-    const payload: NativeClickPayload = {
+    const payload: InputClickPayload = {
       x: point.x,
       y: point.y,
       backend: status.backend,
@@ -206,9 +223,9 @@ export class ActionExecutor {
   private async longClick(params: JsonMap | undefined): Promise<AgentResult> {
     const point = valueAsPoint(params, this.lastPoint);
     const durationMs = Math.max(500, Math.min(Math.round(valueAsNumber(params, 'durationMs', 700)), 2000));
-    const status = NativeInputController.longClick(point.x, point.y, durationMs);
+    const status = await this.inputExecutor.longClick(point, durationMs);
     this.lastPoint = point;
-    const payload: NativeLongClickPayload = {
+    const payload: InputLongClickPayload = {
       x: point.x,
       y: point.y,
       durationMs: durationMs,
@@ -235,7 +252,7 @@ export class ActionExecutor {
     };
     const speed = Math.round(valueAsNumber(params, 'speed', 600));
     const durationMs = this.speedToDuration(start, end, speed);
-    const status = NativeInputController.swipe(start.x, start.y, end.x, end.y, durationMs);
+    const status = await this.inputExecutor.swipe(start, end, durationMs);
     this.lastPoint = end;
     const payload: SwipePayload = {
       startX: start.x,
@@ -244,7 +261,7 @@ export class ActionExecutor {
       endY: end.y,
       speed: speed
     };
-    const nativePayload: NativeSwipePayload = {
+    const nativePayload: InputSwipePayload = {
       startX: payload.startX,
       startY: payload.startY,
       endX: payload.endX,
@@ -280,16 +297,14 @@ export class ActionExecutor {
       };
     }
     const point = valueAsPoint(params, this.lastPoint);
-    NativeInputController.click(point.x, point.y);
-    await this.delay(150);
-    const status = NativeInputController.text(text);
+    const status = await this.inputExecutor.inputText(text, point);
     this.lastPoint = point;
     const payload: InputPayload = {
       x: point.x,
       y: point.y,
       textLength: text.length
     };
-    const nativePayload: NativeTextPayload = {
+    const nativePayload: InputTextPayload = {
       x: payload.x,
       y: payload.y,
       textLength: payload.textLength,
@@ -306,7 +321,7 @@ export class ActionExecutor {
   }
 
   private async back(): Promise<AgentResult> {
-    const status = NativeInputController.keyEvent(2);
+    const status = await this.inputExecutor.keyEvent('BACK', 2);
     return {
       ok: true,
       action: 'back',
@@ -316,7 +331,7 @@ export class ActionExecutor {
   }
 
   private async home(): Promise<AgentResult> {
-    const status = NativeInputController.keyEvent(1);
+    const status = await this.inputExecutor.keyEvent('HOME', 1);
     return {
       ok: true,
       action: 'home',
@@ -342,12 +357,12 @@ export class ActionExecutor {
         message: `unsupported keyevent: ${key}`
       };
     }
-    const status = NativeInputController.keyEvent(keyCode);
+    const status = await this.inputExecutor.keyEvent(key, keyCode);
     const payload: KeyEventPayload = {
       key: key,
       keyCode: keyCode
     };
-    const nativePayload: NativeKeyEventPayload = {
+    const nativePayload: InputKeyEventPayload = {
       key: payload.key,
       keyCode: payload.keyCode,
       backend: status.backend,
@@ -400,7 +415,7 @@ export class ActionExecutor {
     if (abilityName) {
       want.abilityName = abilityName;
     }
-    await this.context.startAbility(want);
+    await this.startAbilityHandler(want);
     const payload: StartAppPayload = {
       bundleName: bundleName,
       abilityName: abilityName
@@ -439,3 +454,5 @@ export class ActionExecutor {
     });
   }
 }
+
+export type StartAbilityHandler = (want: Want) => Promise<void>;

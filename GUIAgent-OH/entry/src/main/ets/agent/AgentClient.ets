@@ -117,7 +117,7 @@ export class AgentClient {
       const payload: HelloPayload = {
         agent: 'GUIAgent-OH',
         protocolVersion: 1,
-        capabilities: 'global_ui_screenshot,agent_ui_screenshot,start_app,click,long_click,swipe,input,back,home,keyevent,wait,ping,native_input_control'
+        capabilities: this.executor.getCapabilities()
       };
       this.send(nowMessage('hello', payload)).catch((err: Error) => this.log(`hello send failed ${JSON.stringify(err)}`));
       this.startTimers();
