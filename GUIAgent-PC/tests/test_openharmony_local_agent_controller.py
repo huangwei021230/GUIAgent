@@ -70,6 +70,14 @@ class LocalAgentControllerTest(unittest.TestCase):
             {"bundleName": "org.ohos.browser.cm", "abilityName": "MainAbility"},
         )
 
+    def test_settings_start_uses_openharmony_settings_main_ability(self):
+        self.controller.start_app("settings")
+        self.assertEqual(self.sent[-1]["action"], "start_app")
+        self.assertEqual(
+            self.sent[-1]["params"],
+            {"bundleName": "com.ohos.settings", "abilityName": "com.ohos.settings.MainAbility"},
+        )
+
     def test_input_uses_last_clicked_point(self):
         self.controller.click(10, 20)
         self.controller.input_text("openharmony.cn")

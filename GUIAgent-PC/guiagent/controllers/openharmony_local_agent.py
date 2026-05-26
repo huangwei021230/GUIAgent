@@ -50,6 +50,7 @@ DEFAULT_APP_PACKAGES = {
 }
 
 DEFAULT_APP_ABILITIES = {
+    "com.ohos.settings": "com.ohos.settings.MainAbility",
     "org.ohos.browser.cm": "MainAbility",
     "com.huawei.hmos.browser": "MainAbility",
 }
