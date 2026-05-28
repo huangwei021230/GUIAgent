@@ -1,41 +1,61 @@
 # GUIAgent-OH
 
-OpenHarmony device-side local agent for the GUI-Agent project.
+`GUIAgent-OH` is the OpenHarmony device-side local-agent application. It is not
+the planner. It is the trusted device endpoint responsible for screenshots,
+local action execution, WebSocket communication, and visible execution results.
 
-## What It Does
+## Responsibilities
 
-- Connects to a PC/cloud GUI-Agent server through WebSocket.
-- Uploads device screen screenshots as JPEG base64 payloads.
-- Receives server commands and returns structured execution results.
-- Starts apps by `bundleName` and optional `abilityName`.
-- Executes local click, long_click, swipe, input, back, home, and keyevent
-  commands through the system-privileged native input executor.
+- Connect to the PC/cloud server through WebSocket.
+- Send `hello`, heartbeat, screenshot, status, result, and error messages.
+- Capture the foreground UI screenshot for model observation.
+- Receive server-generated commands.
+- Execute local actions on the OpenHarmony device.
+- Display connection state, latest execution result, recent results, and runtime
+  logs in the app UI.
 
-## Screen Capture Permission
-
-On OpenHarmony boards where system screen-capture authorization is available,
-this SDK 13 build uses `@ohos.screenshot.save()` with:
+## Runtime Flow
 
 ```text
-ohos.permission.CAPTURE_SCREEN
+GUIAgent-Server
+  -> WebSocket command
+  -> AgentClient
+  -> ActionExecutor
+  -> InputExecutor / ScreenProvider / startAbility
+  -> WebSocket result
 ```
 
-`CAPTURE_SCREEN` is a `system_grant` / `system_core` permission in SDK 13, so it
-is not requested with an in-app permission dialog. The application must be built
-and installed with a matching system/provision permission grant on the
-OpenHarmony board. Periodic WebSocket screenshots and
-`{"action":"screenshot","params":{"scope":"global_ui"}}` capture the current
-foreground device screen after that grant is available. The app still keeps
-`agent_ui` capture through `componentSnapshot` for diagnostics.
+The UI entry is [Index.ets](entry/src/main/ets/pages/Index.ets). It creates the
+`ActionExecutor`, starts `AgentClient`, and renders the connection/result panels.
 
-## Local Input Control
+## Main Modules
 
-Cross-application input control is implemented in a native NAPI module backed by
-SDK 13 `OH_Input` APIs from `multimodalinput/oh_input_manager.h`. The app must
-be signed and provisioned as a system/debug app on the OpenHarmony board.
+- `entry/src/main/ets/agent/AgentClient.ets`
+  WebSocket client, message parsing, heartbeat, command dispatch, and result
+  sending.
+- `entry/src/main/ets/agent/ActionExecutor.ets`
+  Action router for `screenshot`, `start_app`, `click`, `swipe`, `input`,
+  `back`, `home`, `keyevent`, `wait`, and `ping`.
+- `entry/src/main/ets/agent/ScreenProvider.ets`
+  Global screenshot through SDK 13 system screenshot API, plus agent UI
+  component snapshot for diagnostics.
+- `entry/src/main/ets/agent/input/InputExecutor.ets`
+  Pluggable local action executor interface.
+- `entry/src/main/ets/agent/input/SystemInputExecutor.ets`
+  Current default executor. It uses SDK 13
+  `@ohos.multimodalInput.inputEventClient` to inject touch and key events.
+- `entry/src/main/ets/agent/input/LocalNativeInputExecutor.ets`
+  Earlier native-wrapper executor kept as a fallback/reference.
+- `entry/src/main/ets/agent/input/AccessibilityInputExecutor.ets`
+  Accessibility executor path kept for comparison; current API 13 testing did
+  not rely on it as the primary cross-app control path.
+- `entry/src/main/ets/model/AgentProtocol.ets`
+  Shared OH-side protocol type definitions.
 
-Implemented local controls:
+## Supported Commands
 
+- `screenshot`
+- `start_app`
 - `click`
 - `long_click`
 - `swipe`
@@ -43,40 +63,90 @@ Implemented local controls:
 - `back`
 - `home`
 - `keyevent`
+- `wait`
+- `ping`
 
-Text input is currently constrained to English/ASCII without spaces because the
-test input method does not handle Chinese text reliably.
+`install` and `uninstall` are intentionally not supported as protocol commands.
+Tasks that need uninstall behavior should use GUI actions such as long press and
+confirmation clicks.
 
-## Message Protocol
+## Permissions
 
-See [docs/local-agent-protocol.md](docs/local-agent-protocol.md).
+The local agent requires system-level capabilities on the OpenHarmony board.
+Relevant permissions in `entry/src/main/module.json5` include:
 
-Example server command:
+- `ohos.permission.INTERNET`
+- `ohos.permission.CAPTURE_SCREEN`
+- `ohos.permission.INJECT_INPUT_EVENT`
+- `ohos.permission.START_ABILITIES_FROM_BACKGROUND`
 
-```json
-{"type":"command","id":"cmd-1","action":"screenshot","params":{"scope":"global_ui"}}
+`CAPTURE_SCREEN` and `INJECT_INPUT_EVENT` are not ordinary third-party app
+permissions. They require a board/profile/signing setup that grants the
+application system privileges. In current testing the app is signed as a
+system-core debug application.
+
+## Input Execution
+
+`SystemInputExecutor` implements:
+
+- touch down/up for click and long click
+- touch down/move/up for swipe
+- key down/up for `back`, `home`, `enter`, and ASCII text input
+
+Text input is limited to English/ASCII in the current task setup because the
+test input method is not stable for Chinese text injection. Use inputs such as
+`openharmony.cn`, not Chinese search phrases.
+
+## Server URL
+
+The UI has an editable WebSocket URL field. The default is currently set in
+[Index.ets](entry/src/main/ets/pages/Index.ets):
+
+```text
+ws://192.168.60.146:8766/agent
 ```
 
-Example start-app command:
+Use the current PC LAN IP when PC and OH are on the same network. If not, create
+an HDC reverse tunnel:
 
-```json
-{
-  "type": "command",
-  "id": "cmd-2",
-  "action": "start_app",
-  "params": {
-    "bundleName": "com.ohos.settings",
-    "abilityName": "com.ohos.settings.MainAbility"
-  }
-}
+```bash
+hdc rport tcp:8766 tcp:8766
 ```
 
-## Build Notes
+Then use:
 
-The app requests `ohos.permission.INTERNET` and `ohos.permission.CAPTURE_SCREEN`
-in `entry/src/main/module.json5`.
-Open it in DevEco Studio, sync dependencies, then build/run the `entry` module.
+```text
+ws://127.0.0.1:8766/agent
+```
 
-When testing on a real device, do not use `127.0.0.1` unless the WebSocket server
-is running on the device itself. Use the PC LAN IP or an HDC reverse/forward
-tunnel.
+## Build and Install
+
+From the repository root:
+
+```bash
+cd GUIAgent-OH
+JAVA_HOME=/Applications/DevEco-Studio.app/Contents/jbr/Contents/Home \
+  /Applications/DevEco-Studio.app/Contents/tools/hvigor/hvigor/bin/hvigor.js \
+  assembleApp --no-daemon
+
+hdc install -r entry/build/default/outputs/default/entry-default-signed.hap
+```
+
+You can also open the project in DevEco Studio and run the `entry` module.
+
+## UI Design
+
+The app UI is operational rather than decorative:
+
+- connection status pill at the top
+- editable server URL
+- `Connect`, `Send Shot`, and `Close` controls
+- `Execution Result` panel showing the latest action, OK/ERR state, message,
+  params, and result data
+- `Recent Results` list for the last few commands
+- runtime log for connection and protocol diagnostics
+
+## Protocol
+
+The WebSocket protocol is documented in
+[docs/local-agent-protocol.md](docs/local-agent-protocol.md).

@@ -57,22 +57,23 @@ Supported actions in this implementation:
   captures the app's own root component for diagnostics.
 - `start_app`: starts another ability by `bundleName` and optional `abilityName`.
 - `click`: taps screen coordinates through the system-privileged native
-  `OH_Input` executor.
-- `long_click`: presses and holds screen coordinates through native `OH_Input`;
+  input-event executor.
+- `long_click`: presses and holds screen coordinates through system input events;
   uninstall-style workflows should use this plus confirmation clicks rather than
   a direct protocol-level uninstall command.
-- `swipe`: swipes between screen coordinates through native `OH_Input`.
-- `input`: injects ASCII text through native key events.
-- `back`: presses the system Back key through native key events.
-- `home`: presses the system Home key through native key events.
-- `keyevent`: triggers a numeric key code through native key events; currently
+- `swipe`: swipes between screen coordinates through system input events.
+- `input`: injects ASCII text through system key events.
+- `back`: presses the system Back key through system key events.
+- `home`: presses the system Home key through system key events.
+- `keyevent`: triggers a numeric key code through system key events; currently
   used by the PC runner for `ENTER`.
 - `wait`: waits for `milliseconds`.
 - `ping`: returns `pong`.
 
-Local control requires a board image, Full SDK, signing profile, and permission
-setup that allow this app to use system input injection APIs. `install` and
-`uninstall` are intentionally not protocol operations.
+Local control currently uses SDK 13 `@ohos.multimodalInput.inputEventClient`
+inside `SystemInputExecutor`. It requires a board image, Full SDK, signing
+profile, and permission setup that allow this app to use system input injection
+APIs. `install` and `uninstall` are intentionally not protocol operations.
 
 Result format:
 

@@ -18,6 +18,7 @@ import { ScreenProvider } from './ScreenProvider';
 
 export type AgentLogSink = (line: string) => void;
 export type AgentStatusSink = (status: string) => void;
+export type AgentResultSink = (command: AgentCommand, result: AgentResult) => void;
 
 function nowMessage(type: AgentMessageType, payload?: Object): AgentMessage {
   return {
@@ -50,17 +51,20 @@ export class AgentClient {
   private readonly componentId: string;
   private readonly log: AgentLogSink;
   private readonly setStatus: AgentStatusSink;
+  private readonly onResult?: AgentResultSink;
 
   constructor(
     executor: ActionExecutor,
     componentId: string,
     log: AgentLogSink,
-    setStatus: AgentStatusSink
+    setStatus: AgentStatusSink,
+    onResult?: AgentResultSink
   ) {
     this.executor = executor;
     this.componentId = componentId;
     this.log = log;
     this.setStatus = setStatus;
+    this.onResult = onResult;
   }
 
   async connect(url: string): Promise<void> {
@@ -181,6 +185,7 @@ export class AgentClient {
         return;
       }
       const result = await this.executor.execute(command, this.componentId);
+      this.onResult?.(command, result);
       await this.sendResult(command.id, result);
     } catch (err) {
       const payload: ErrorPayload = {
