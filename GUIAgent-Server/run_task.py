@@ -60,8 +60,10 @@ def summarize_state(state: dict[str, Any]) -> str:
     status = str(state.get("runnerStatus", "unknown"))
     last_command = state.get("lastCommand")
     last_result = state.get("lastResult")
+    runner_result = state.get("runnerResult")
     command_text = "-"
     result_text = "-"
+    source_text = "-"
 
     if isinstance(last_command, dict):
         command_text = str(last_command.get("action", "-"))
@@ -69,7 +71,12 @@ def summarize_state(state: dict[str, Any]) -> str:
         payload = last_result.get("payload")
         if isinstance(payload, dict):
             result_text = f"{payload.get('action', '-')}: {payload.get('message', '-')}"
-    return f"runner={status} lastCommand={command_text} lastResult={result_text}"
+    if isinstance(runner_result, dict):
+        source = runner_result.get("source")
+        memory_mode = runner_result.get("memoryMode")
+        if source or memory_mode:
+            source_text = f"{source or '-'}:{memory_mode or '-'}"
+    return f"runner={status} source={source_text} lastCommand={command_text} lastResult={result_text}"
 
 
 def poll_task(base_url: str, timeout_seconds: float, poll_seconds: float) -> dict[str, Any]:

@@ -27,6 +27,7 @@ for path in (GUIAGENT_PC_ROOT, MOBIAGENT_RUNNER):
 
 from guiagent.adapters import MobiAgentDeviceAdapter
 from guiagent.controllers import LocalAgentConnectionError, OpenHarmonyLocalAgentController
+from guiagent.memory import TrajectoryMemoryStore, TrajectoryReplayer
 
 
 app = FastAPI(title="GUIAgent OpenHarmony Server")
@@ -206,15 +207,21 @@ async def run_pc_runner(task: str) -> dict[str, Any]:
 
 
 def execute_mobiagent_task(task: str) -> dict[str, Any]:
+    run_dir = settings.trace_dir / "server_pc_runner" / datetime.now().strftime("%Y%m%d_%H%M%S")
+    run_dir.mkdir(parents=True, exist_ok=True)
+    device = MobiAgentDeviceAdapter(controller=state.controller)
+    memory_store = TrajectoryMemoryStore(settings.memory_dir)
+
+    replay_result = try_replay_memory(task, device, memory_store, run_dir)
+    if replay_result:
+        return replay_result
+
     if not settings.dashscope_api_key:
         raise RuntimeError("DASHSCOPE_API_KEY is required to run GUIAgent-PC MobiAgent/Qwen task")
 
     configure_qwen_for_unmarked_screens()
     from task_manager import TaskManager
 
-    run_dir = settings.trace_dir / "server_pc_runner" / datetime.now().strftime("%Y%m%d_%H%M%S")
-    run_dir.mkdir(parents=True, exist_ok=True)
-    device = MobiAgentDeviceAdapter(controller=state.controller)
     task_manager = TaskManager(
         provider="qwen",
         task_description=task,
@@ -232,7 +239,87 @@ def execute_mobiagent_task(task: str) -> dict[str, Any]:
     result = task_manager.execute()
     result_path = run_dir / "server_runner_result.json"
     result_path.write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8")
-    return {"status": result.get("status", "unknown"), "runDir": str(run_dir), "result": result}
+    memory_path = update_memory_after_run(task, result, memory_store, run_dir)
+    return {
+        "status": result.get("status", "unknown"),
+        "source": "model_run",
+        "runDir": str(run_dir),
+        "memoryMode": settings.memory_mode,
+        "memoryPath": str(memory_path) if memory_path else None,
+        "result": result,
+    }
+
+
+def try_replay_memory(
+    task: str,
+    device: MobiAgentDeviceAdapter,
+    memory_store: TrajectoryMemoryStore,
+    run_dir: Path,
+) -> dict[str, Any] | None:
+    mode = settings.memory_mode.lower()
+    if mode not in {"replay", "replay-or-run"}:
+        return None
+
+    memory = memory_store.load(task)
+    if not memory:
+        if mode == "replay":
+            return {
+                "status": "error",
+                "source": "memory_replay",
+                "runDir": str(run_dir),
+                "memoryMode": mode,
+                "result": {"error": f"No trajectory memory found for task: {task}"},
+            }
+        return None
+
+    memory_path = memory_store.memory_path(task)
+    replay_result = TrajectoryReplayer(device, action_delay=settings.memory_replay_delay).replay(memory, memory_path)
+    memory_store.record_replay_result(
+        task,
+        success=replay_result.status == "success",
+        error=replay_result.error,
+    )
+    replay_path = run_dir / "memory_replay_result.json"
+    replay_path.write_text(json.dumps(replay_result.to_dict(), ensure_ascii=False, indent=2), encoding="utf-8")
+
+    if replay_result.status == "success" or mode == "replay":
+        return {
+            "status": replay_result.status,
+            "source": "memory_replay",
+            "runDir": str(run_dir),
+            "memoryMode": mode,
+            "memoryPath": str(memory_path),
+            "result": replay_result.to_dict(),
+        }
+
+    state.record("memory_replay_failed", replay_result.to_dict())
+    return None
+
+
+def update_memory_after_run(
+    task: str,
+    result: dict[str, Any],
+    memory_store: TrajectoryMemoryStore,
+    run_dir: Path,
+) -> Path | None:
+    mode = settings.memory_mode.lower()
+    if mode not in {"record", "replay-or-run"}:
+        return None
+
+    actions_path = run_dir / "actions.json"
+    if not actions_path.exists():
+        state.record("memory_record_skipped", {"reason": "actions.json not found", "runDir": str(run_dir)})
+        return None
+
+    memory_path = memory_store.save_from_actions_file(task, actions_path, source_run_dir=run_dir)
+    if memory_path:
+        state.record("memory_recorded", {"path": str(memory_path), "task": task})
+    else:
+        state.record(
+            "memory_record_skipped",
+            {"reason": "no successful replayable actions", "status": result.get("status"), "runDir": str(run_dir)},
+        )
+    return memory_path
 
 
 def configure_qwen_for_unmarked_screens() -> None:

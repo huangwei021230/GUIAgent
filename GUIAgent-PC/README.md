@@ -101,9 +101,15 @@ Modes:
 - `replay`: only replay a cached trajectory
 - `replay-or-run`: replay if present, otherwise run and record
 
-This is currently used by `scripts/run_qwen_openharmony_task.py` for PC-side
-HDC experiments. The local-agent server path can reuse the same idea once
-server-side trajectories are promoted to persistent task memory.
+This is used by both:
+
+- `scripts/run_qwen_openharmony_task.py` for PC-side HDC experiments
+- `GUIAgent-Server` for the local-agent `/task` workflow
+
+In the server workflow, successful model runs save `actions.json` into
+`GUIAGENT_MEMORY_DIR`. Repeated tasks can then replay cached actions through
+`OpenHarmonyLocalAgentController` without another model call. Replay success and
+failure counts are written back into each memory file for later analysis.
 
 ## Scripts
 

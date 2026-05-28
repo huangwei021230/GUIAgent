@@ -135,6 +135,33 @@ The helper does not send primitive actions itself. It starts or contacts the
 server, waits for the OH local agent, posts `/task`, and polls `/state`. The
 server-side runner/model is responsible for generating the action sequence.
 
+## Task Memory and Replay
+
+The server path now reuses the Agent RR / Experience Memory idea for repeated
+OpenHarmony tasks. A successful model run writes a replayable primitive
+trajectory. Later runs with the same normalized task can replay cached actions
+directly through the local-agent controller before falling back to Qwen.
+
+Configuration:
+
+```env
+GUIAGENT_MEMORY_MODE=replay-or-run
+GUIAGENT_MEMORY_DIR=data/memory/openharmony_local_agent
+GUIAGENT_MEMORY_REPLAY_DELAY=0.2
+```
+
+Modes:
+
+- `off`: never use memory.
+- `record`: always run the model and record successful trajectories.
+- `replay`: only replay an existing trajectory and fail if no cache exists.
+- `replay-or-run`: replay if cached; otherwise run the model and record success.
+
+When replay succeeds, the server returns `source=memory_replay` in
+`runnerResult`, avoiding a model call and reducing repeated-task latency. When
+replay fails in `replay-or-run`, the server records the failure and falls back
+to the model runner.
+
 Useful server endpoints:
 
 - `GET /health`: server/model/local-agent connection status.

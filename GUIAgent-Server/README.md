@@ -62,9 +62,36 @@ DASHSCOPE_API_KEY=sk-...
 DASHSCOPE_BASE_URL=https://dashscope.aliyuncs.com/compatible-mode/v1
 QWEN_MODEL=qwen3.6-flash
 GUIAGENT_SERVER_TASK=Observe the current screen and choose the next useful action.
+GUIAGENT_MEMORY_MODE=replay-or-run
+GUIAGENT_MEMORY_DIR=data/memory/openharmony_local_agent
+GUIAGENT_MEMORY_REPLAY_DELAY=0.2
 ```
 
 `QWEN_MODEL=qwen3.6-flash` is the current low-cost default.
+
+## Task Memory and Replay
+
+The server integrates the trajectory memory layer from `GUIAgent-PC`. This is
+the local-agent version of the Agent RR / Experience Memory idea:
+
+1. A first successful `/task` run calls MobiAgent/Qwen and writes `actions.json`
+   in the trace directory.
+2. The server normalizes and saves replayable actions into
+   `GUIAGENT_MEMORY_DIR`.
+3. Later runs of the same normalized task can execute that cached trajectory
+   directly through `OpenHarmonyLocalAgentController`.
+4. If replay fails in `replay-or-run`, the server falls back to the model and
+   records the replay failure in the memory file.
+
+Modes:
+
+- `off`: disable memory.
+- `record`: always call the model and record successful trajectories.
+- `replay`: only replay memory; fail when no cache exists.
+- `replay-or-run`: replay memory first, otherwise call the model and record.
+
+`run_task.py` prints `source=memory_replay:<mode>` or
+`source=model_run:<mode>` when the final runner result is available.
 
 ## Start the Server
 
@@ -165,12 +192,14 @@ WebSocket endpoint used by `GUIAgent-OH`.
 
 That function:
 
-- checks `DASHSCOPE_API_KEY`
+- creates a `MobiAgentDeviceAdapter` backed by the connected local-agent controller
+- attempts trajectory replay when memory mode is `replay` or `replay-or-run`
+- checks `DASHSCOPE_API_KEY` only if a model run is needed
 - patches the MobiAgent Qwen prompt with OpenHarmony local-agent notes
 - creates a trace directory under `GUIAgent-PC/traces/server_pc_runner`
-- creates `MobiAgentDeviceAdapter(controller=state.controller)`
 - starts MobiAgent `TaskManager`
 - writes `server_runner_result.json`
+- records successful trajectories when memory mode is `record` or `replay-or-run`
 
 The server tracks the result in `runnerStatus` and `runnerResult`.
 

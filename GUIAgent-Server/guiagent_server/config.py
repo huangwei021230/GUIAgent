@@ -23,6 +23,9 @@ class Settings:
     max_screenshot_bytes: int = int(os.environ.get("GUIAGENT_MAX_SCREENSHOT_BYTES", str(8 * 1024 * 1024)))
     max_steps: int = int(os.environ.get("GUIAGENT_MAX_STEPS", "20"))
     trace_dir: Path = Path(os.environ.get("GUIAGENT_TRACE_DIR", str(ROOT / "GUIAgent-PC" / "data" / "traces")))
+    memory_mode: str = os.environ.get("GUIAGENT_MEMORY_MODE", "replay-or-run")
+    memory_dir: Path = Path(os.environ.get("GUIAGENT_MEMORY_DIR", str(ROOT / "GUIAgent-PC" / "data" / "memory" / "openharmony_local_agent")))
+    memory_replay_delay: float = float(os.environ.get("GUIAGENT_MEMORY_REPLAY_DELAY", "0.2"))
 
 
 settings = Settings()

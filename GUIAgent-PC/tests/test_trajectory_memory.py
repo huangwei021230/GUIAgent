@@ -87,6 +87,33 @@ class TrajectoryMemoryTest(unittest.TestCase):
             actions_path.write_text(json.dumps({"status": "success", "actions": []}), encoding="utf-8")
             self.assertIsNone(store.save_from_actions_file("task", actions_path, source_run_dir=tmp))
 
+    def test_store_records_replay_statistics(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            actions_path = tmp_path / "actions.json"
+            actions_path.write_text(
+                json.dumps(
+                    {
+                        "status": "success",
+                        "actions": [
+                            {"type": "open_app", "app_name": "browser"},
+                        ],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            store = TrajectoryMemoryStore(tmp_path / "memory")
+            store.save_from_actions_file("Open browser", actions_path, source_run_dir=tmp_path)
+
+            store.record_replay_result("Open browser", success=True)
+            store.record_replay_result("Open browser", success=False, error="stale UI")
+
+            memory = store.load("Open browser")
+            self.assertEqual(memory["replay_success_count"], 1)
+            self.assertEqual(memory["replay_failure_count"], 1)
+            self.assertEqual(memory["last_replay_error"], "stale UI")
+            self.assertIn("last_replayed_at", memory)
+
     def test_replayer_executes_cached_actions(self):
         device = FakeDevice()
         memory = {
