@@ -86,6 +86,25 @@ class TrajectoryMemoryStore:
             return None
         return json.loads(path.read_text(encoding="utf-8"))
 
+    def record_replay_result(self, task: str, *, success: bool, error: str | None = None) -> Path | None:
+        path = self.memory_path(task)
+        if not path.exists():
+            return None
+
+        memory = json.loads(path.read_text(encoding="utf-8"))
+        now = datetime.now().isoformat(timespec="seconds")
+        memory["last_replayed_at"] = now
+        memory["replay_success_count"] = int(memory.get("replay_success_count", 0)) + (1 if success else 0)
+        memory["replay_failure_count"] = int(memory.get("replay_failure_count", 0)) + (0 if success else 1)
+        if error:
+            memory["last_replay_error"] = error
+        elif "last_replay_error" in memory:
+            memory.pop("last_replay_error")
+
+        path.write_text(json.dumps(memory, ensure_ascii=False, indent=2), encoding="utf-8")
+        self._update_index(task, path, len(memory.get("actions", [])), now)
+        return path
+
     def save_from_actions_file(self, task: str, actions_path: str | Path, *, source_run_dir: str | Path) -> Path | None:
         data = json.loads(Path(actions_path).read_text(encoding="utf-8"))
         if data.get("status") != "success":

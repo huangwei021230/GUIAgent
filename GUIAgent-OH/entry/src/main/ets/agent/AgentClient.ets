@@ -18,6 +18,7 @@ import { ScreenProvider } from './ScreenProvider';
 
 export type AgentLogSink = (line: string) => void;
 export type AgentStatusSink = (status: string) => void;
+export type AgentResultSink = (command: AgentCommand, result: AgentResult) => void;
 
 function nowMessage(type: AgentMessageType, payload?: Object): AgentMessage {
   return {
@@ -45,23 +46,25 @@ export class AgentClient {
   private connected: boolean = false;
   private connectTimer: number = -1;
   private heartbeatTimer: number = -1;
-  private screenshotTimer: number = -1;
   private readonly screenProvider: ScreenProvider = new ScreenProvider();
   private readonly executor: ActionExecutor;
   private readonly componentId: string;
   private readonly log: AgentLogSink;
   private readonly setStatus: AgentStatusSink;
+  private readonly onResult?: AgentResultSink;
 
   constructor(
     executor: ActionExecutor,
     componentId: string,
     log: AgentLogSink,
-    setStatus: AgentStatusSink
+    setStatus: AgentStatusSink,
+    onResult?: AgentResultSink
   ) {
     this.executor = executor;
     this.componentId = componentId;
     this.log = log;
     this.setStatus = setStatus;
+    this.onResult = onResult;
   }
 
   async connect(url: string): Promise<void> {
@@ -93,8 +96,16 @@ export class AgentClient {
   }
 
   async sendScreenshot(): Promise<void> {
-    const screenshot = await this.screenProvider.captureAgentUi(this.componentId);
+    if (!this.connected) {
+      this.log('send shot skipped: websocket is not connected');
+      return;
+    }
+    const screenshot = await this.screenProvider.captureGlobalUi();
     await this.send(nowMessage('screenshot', screenshot));
+  }
+
+  async sendStatus(payload: Object): Promise<void> {
+    await this.send(nowMessage('status', payload));
   }
 
   private bindEvents(): void {
@@ -110,7 +121,7 @@ export class AgentClient {
       const payload: HelloPayload = {
         agent: 'GUIAgent-OH',
         protocolVersion: 1,
-        capabilities: 'agent_ui_screenshot,start_app,wait,ping,restricted_global_control'
+        capabilities: this.executor.getCapabilities()
       };
       this.send(nowMessage('hello', payload)).catch((err: Error) => this.log(`hello send failed ${JSON.stringify(err)}`));
       this.startTimers();
@@ -149,9 +160,6 @@ export class AgentClient {
       };
       this.send(nowMessage('heartbeat', payload)).catch((err: Error) => this.log(`heartbeat failed ${JSON.stringify(err)}`));
     }, 5000);
-    this.screenshotTimer = setInterval(() => {
-      this.sendScreenshot().catch((err: Error) => this.log(`screenshot failed ${JSON.stringify(err)}`));
-    }, 12000);
   }
 
   private clearConnectTimer(): void {
@@ -166,10 +174,6 @@ export class AgentClient {
       clearInterval(this.heartbeatTimer);
       this.heartbeatTimer = -1;
     }
-    if (this.screenshotTimer >= 0) {
-      clearInterval(this.screenshotTimer);
-      this.screenshotTimer = -1;
-    }
   }
 
   private async handleMessage(raw: string): Promise<void> {
@@ -181,14 +185,23 @@ export class AgentClient {
         return;
       }
       const result = await this.executor.execute(command, this.componentId);
+      this.onResult?.(command, result);
       await this.sendResult(command.id, result);
     } catch (err) {
       const payload: ErrorPayload = {
-        error: JSON.stringify(err),
+        error: this.errorText(err as Error),
         raw: raw
       };
       await this.send(nowMessage('error', payload));
     }
+  }
+
+  private errorText(err: Error): string {
+    if (err && err.message) {
+      return err.message;
+    }
+    const encoded = JSON.stringify(err);
+    return encoded && encoded !== '{}' ? encoded : String(err);
   }
 
   private async sendResult(commandId: string, result: AgentResult): Promise<void> {
@@ -209,6 +222,7 @@ export class AgentClient {
 
   private async send(message: AgentMessage): Promise<void> {
     if (!this.socket || !this.connected) {
+      this.log(`send ${message.type} skipped: websocket is not connected`);
       return;
     }
     const encoded = JSON.stringify(message);

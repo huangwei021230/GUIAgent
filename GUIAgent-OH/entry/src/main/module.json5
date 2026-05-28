@@ -5,7 +5,7 @@
     "description": "$string:module_desc",
     "mainElement": "EntryAbility",
     "deviceTypes": [
-      "phone"
+      "default"
     ],
     "deliveryWithInstall": true,
     "installationFree": false,
@@ -15,7 +15,38 @@
         "reason": "$string:internet_permission_reason",
         "usedScene": {
           "abilities": [
+            "EntryAbility",
+            "GuiAgentAccessibilityAbility"
+          ],
+          "when": "always"
+        }
+      },
+      {
+        "name": "ohos.permission.CAPTURE_SCREEN",
+        "reason": "$string:screen_capture_permission_reason",
+        "usedScene": {
+          "abilities": [
+            "EntryAbility",
+            "GuiAgentAccessibilityAbility"
+          ],
+          "when": "always"
+        }
+      },
+      {
+        "name": "ohos.permission.INJECT_INPUT_EVENT",
+        "usedScene": {
+          "abilities": [
             "EntryAbility"
+          ],
+          "when": "always"
+        }
+      },
+      {
+        "name": "ohos.permission.START_ABILITIES_FROM_BACKGROUND",
+        "usedScene": {
+          "abilities": [
+            "EntryAbility",
+            "GuiAgentAccessibilityAbility"
           ],
           "when": "always"
         }
@@ -54,6 +85,20 @@
           {
             "name": "ohos.extension.backup",
             "resource": "$profile:backup_config"
+          }
+        ]
+      },
+      {
+        "name": "GuiAgentAccessibilityAbility",
+        "srcEntry": "./ets/accessibility/GuiAgentAccessibilityAbility.ets",
+        "description": "$string:EntryAbility_desc",
+        "label": "$string:EntryAbility_label",
+        "type": "accessibility",
+        "exported": false,
+        "metadata": [
+          {
+            "name": "ohos.accessibleability",
+            "resource": "$profile:accessibility_config"
           }
         ]
       }

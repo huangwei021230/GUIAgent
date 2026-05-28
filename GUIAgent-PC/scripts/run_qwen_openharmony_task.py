@@ -61,6 +61,20 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--model", default=None, help="Qwen model name. Defaults to QWEN_MODEL or qwen3.6-flash.")
     parser.add_argument("--device-id", default=None, help="HDC target id. Defaults to HDC_DEVICE_ID.")
     parser.add_argument("--hdc-path", default=None, help="Path to hdc. Defaults to HDC_PATH or hdc.")
+    parser.add_argument(
+        "--connection-mode",
+        choices=["usb", "tcp"],
+        default=os.environ.get("HDC_CONNECTION_MODE", "usb"),
+        help="Use USB HDC or connect through HDC TCP.",
+    )
+    parser.add_argument("--tcp-host", default=os.environ.get("HDC_TCP_HOST"), help="OpenHarmony device IP for TCP HDC.")
+    parser.add_argument("--tcp-port", type=int, default=int(os.environ.get("HDC_TCP_PORT", "8710")), help="OpenHarmony HDC TCP port.")
+    parser.add_argument(
+        "--tcp-enable-from-usb",
+        action="store_true",
+        default=os.environ.get("HDC_TCP_ENABLE_FROM_USB", "").lower() in {"1", "true", "yes", "on"},
+        help="Before TCP connect, use the current USB target to run `hdc tmode port`.",
+    )
     parser.add_argument("--start-app", default=None, help="Optionally start an app through HDC before the agent loop.")
     parser.add_argument("--output-dir", default=None, help="Output directory. Defaults to GUIAGENT_TRACE_DIR/qwen_runs.")
     parser.add_argument("--max-steps", type=int, default=None, help="Maximum task steps. Defaults to GUIAGENT_MAX_STEPS or 20.")
@@ -115,6 +129,7 @@ INPUT 动作不需要 index。只要输入框已经聚焦、键盘已弹出或�
 
 def main() -> int:
     load_env(ROOT / ".env")
+    load_env(ROOT.parent / ".env")
     args = parse_args()
     setup_logging(args.log_level)
 
@@ -128,6 +143,10 @@ def main() -> int:
     device = MobiAgentDeviceAdapter(
         device_id=args.device_id or os.environ.get("HDC_DEVICE_ID") or None,
         hdc_path=args.hdc_path or os.environ.get("HDC_PATH", "hdc"),
+        connection_mode=args.connection_mode,
+        tcp_host=args.tcp_host,
+        tcp_port=args.tcp_port,
+        tcp_enable_from_usb=args.tcp_enable_from_usb,
         action_delay=0.5,
     )
     if args.start_app:

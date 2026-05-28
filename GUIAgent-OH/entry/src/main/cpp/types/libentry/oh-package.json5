@@ -1,0 +1,7 @@
+{
+  "name": "libentry.so",
+  "version": "1.0.0",
+  "description": "GUIAgent native input injection module.",
+  "main": "index.d.ts",
+  "types": "index.d.ts"
+}

@@ -1,8 +1,9 @@
 export type AgentMessageType =
-  'hello' | 'heartbeat' | 'screenshot' | 'command' | 'result' | 'error';
+  'hello' | 'heartbeat' | 'screenshot' | 'command' | 'result' | 'error' | 'status';
 
 export type AgentAction =
-  'screenshot' | 'click' | 'swipe' | 'input' | 'back' | 'home' | 'start_app' | 'wait' | 'ping';
+  'screenshot' | 'click' | 'long_click' | 'longClick' | 'long_press' | 'swipe' | 'input' | 'back' | 'home' |
+  'keyevent' | 'start_app' | 'wait' | 'ping';
 
 export type JsonValue = string | number | boolean | null | Object;
 export type JsonMap = Record<string, JsonValue>;
