@@ -5,13 +5,13 @@
         "name": "default",
         "type": "HarmonyOS",
         "material": {
-          "certpath": "/Users/boogiepop/.ohos/config/default_GUIAgent_zi1PohWm-iS6cbvQj7dWw1GHjmwCh-6o1pXOgkBdt6k=.cer",
-          "keyAlias": "debugKey",
-          "keyPassword": "0000001B04AFB4447A7D6D9DD0C99678EF02441E0D09BA0EB8BD51AB2DFBEB56528D0F2590E70B2CEFBE06",
-          "profile": "/Users/boogiepop/.ohos/config/default_GUIAgent_zi1PohWm-iS6cbvQj7dWw1GHjmwCh-6o1pXOgkBdt6k=.p7b",
+          "certpath": "E:/Projects/GUIAgent/GUIAgent-OH/signing/OpenHarmonyApplicationReleaseChain.cer",
+          "keyAlias": "openharmony application release",
+          "keyPassword": "000000160737b6c9f81e64f4b5a869eb0f878d0b6c89db4578ff4fa707186f4510dad3e13354",
+          "profile": "E:/Projects/GUIAgent/GUIAgent-OH/signing/guiagent-system-core-debug-profile.p7b",
           "signAlg": "SHA256withECDSA",
-          "storeFile": "/Users/boogiepop/.ohos/config/default_GUIAgent_zi1PohWm-iS6cbvQj7dWw1GHjmwCh-6o1pXOgkBdt6k=.p12",
-          "storePassword": "0000001BA359F0F70CA372E7AC4D3F267E0E2ADECB5CF773647BD5555DAD685F154A6DB3F85A12857CB5CB"
+          "storeFile": "E:/Projects/GUIAgent/GUIAgent-OH/signing/OpenHarmony.p12",
+          "storePassword": "000000160737b6c9f81e64f4b5a869eb0f878d0b6c89db4578ff4fa707186f4510dad3e13354"
         }
       }
     ],
@@ -19,9 +19,10 @@
       {
         "name": "default",
         "signingConfig": "default",
-        "targetSdkVersion": "6.1.0(23)",
-        "compatibleSdkVersion": "5.0.0(12)",
-        "runtimeOS": "HarmonyOS",
+        "compileSdkVersion": 13,
+        "compatibleSdkVersion": 12,
+        "runtimeOS": "OpenHarmony",
+        "targetSdkVersion": 13,
         "buildOption": {
           "strictMode": {
             "caseSensitiveCheck": true,

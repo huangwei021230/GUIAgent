@@ -22,7 +22,7 @@ interface EmptyObject {
 @Entry
 @Component
 struct Index {
-  @State serverUrl: string = 'ws://192.168.60.146:8766/agent';
+  @State serverUrl: string = 'ws://127.0.0.1:8766/agent';
   @State status: string = 'disconnected';
   @State logs: string[] = ['GUIAgent local agent ready'];
   @State latestResult: ResultViewModel = {

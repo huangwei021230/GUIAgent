@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import asyncio
 import json
-from dataclasses import asdict
 from datetime import datetime
 from pathlib import Path
 import sys
+import threading
+import time
 from typing import Any
 
 from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
@@ -15,6 +16,7 @@ from pydantic import BaseModel, Field
 
 from .config import settings
 from .protocol import AgentAction, AgentCommand, Screenshot
+from .tracing import TraceRecorder, summarize_payload
 
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -45,16 +47,54 @@ class ServerState:
         self.runner_task: asyncio.Task[dict[str, Any]] | None = None
         self.runner_status: str = "idle"
         self.runner_result: dict[str, Any] | None = None
+        self.trace_recorder: TraceRecorder = TraceRecorder(settings.trace_dir / "server_trace")
+        self.command_started_at: dict[str, float] = {}
+        self._history_lock = threading.Lock()
+        self.record("trace_opened", {"path": str(self.trace_recorder.path)})
 
     def record(self, event: str, payload: dict[str, Any]) -> None:
-        self.history.append(
-            {
-                "time": datetime.now().isoformat(timespec="seconds"),
-                "event": event,
-                "payload": summarize_payload(payload),
-            }
-        )
-        self.history = self.history[-50:]
+        summary = summarize_payload(payload)
+        with self._history_lock:
+            self.history.append(
+                {
+                    "time": datetime.now().isoformat(timespec="seconds"),
+                    "event": event,
+                    "payload": summary,
+                }
+            )
+            self.history = self.history[-50:]
+        try:
+            self.trace_recorder.record(event, payload)
+        except OSError as exc:
+            with self._history_lock:
+                self.history.append(
+                    {
+                        "time": datetime.now().isoformat(timespec="seconds"),
+                        "event": "trace_error",
+                        "payload": {"error": repr(exc)},
+                    }
+                )
+
+    def mark_command_sent(self, command_id: str, action: str, params: dict[str, Any]) -> dict[str, Any]:
+        self.command_started_at[command_id] = time.monotonic()
+        return {
+            "id": command_id,
+            "action": action,
+            "params": params,
+            "pendingCommands": len(self.command_started_at),
+        }
+
+    def mark_command_finished(self, command_id: str, payload: dict[str, Any]) -> dict[str, Any]:
+        started_at = self.command_started_at.pop(command_id, None)
+        latency_ms = round((time.monotonic() - started_at) * 1000, 2) if started_at is not None else None
+        return {
+            "id": command_id,
+            "ok": payload.get("ok"),
+            "action": payload.get("action"),
+            "message": payload.get("message"),
+            "latencyMs": latency_ms,
+            "pendingCommands": len(self.command_started_at),
+        }
 
 
 state = ServerState()
@@ -76,6 +116,7 @@ async def health() -> dict[str, Any]:
         "agentConnected": state.agent_connected,
         "model": settings.qwen_model,
         "task": state.task,
+        "tracePath": str(state.trace_recorder.path),
     }
 
 
@@ -113,6 +154,7 @@ async def get_state() -> dict[str, Any]:
         "lastCommand": state.last_command.to_wire() if state.last_command else None,
         "lastResult": state.last_result,
         "runnerResult": state.runner_result,
+        "tracePath": str(state.trace_recorder.path),
         "history": state.history[-20:],
     }
 
@@ -141,14 +183,23 @@ async def agent_socket(websocket: WebSocket) -> None:
 
 
 async def handle_agent_message(websocket: WebSocket, raw: str) -> None:
+    raw_bytes = len(raw.encode("utf-8", errors="replace"))
     try:
         message = json.loads(raw)
     except json.JSONDecodeError:
-        state.record("bad_json", {"raw": raw[:300]})
+        state.record("bad_json", {"rawBytes": raw_bytes, "raw": raw[:300]})
         return
 
     msg_type = str(message.get("type", "unknown"))
     payload = message.get("payload") if isinstance(message.get("payload"), dict) else {}
+    state.record(
+        "ws_receive",
+        {
+            "type": msg_type,
+            "id": message.get("id"),
+            "rawBytes": raw_bytes,
+        },
+    )
 
     if msg_type == "hello":
         state.record("hello", payload)
@@ -165,12 +216,14 @@ async def handle_agent_message(websocket: WebSocket, raw: str) -> None:
     if msg_type == "result":
         state.last_result = summarize_payload(message)
         state.controller.handle_result(message)
+        state.record("command_result", state.mark_command_finished(str(message.get("id", "")), payload))
         state.record("result", payload)
         return
 
     if msg_type == "error":
         state.last_result = summarize_payload(message)
         state.controller.handle_result(message)
+        state.record("command_result", state.mark_command_finished(str(message.get("id", "")), payload))
         state.record("agent_error", payload)
         return
 
@@ -193,6 +246,7 @@ async def handle_agent_message(websocket: WebSocket, raw: str) -> None:
 
 
 async def run_pc_runner(task: str) -> dict[str, Any]:
+    state.record("runner_start", {"task": task, "memoryMode": settings.memory_mode})
     try:
         result = await asyncio.to_thread(execute_mobiagent_task, task)
         state.runner_result = summarize_payload(result)
@@ -209,6 +263,8 @@ async def run_pc_runner(task: str) -> dict[str, Any]:
 def execute_mobiagent_task(task: str) -> dict[str, Any]:
     run_dir = settings.trace_dir / "server_pc_runner" / datetime.now().strftime("%Y%m%d_%H%M%S")
     run_dir.mkdir(parents=True, exist_ok=True)
+    state.record("runner_run_dir", {"runDir": str(run_dir), "task": task})
+    recover_initial_state(run_dir)
     device = MobiAgentDeviceAdapter(controller=state.controller)
     memory_store = TrajectoryMemoryStore(settings.memory_dir)
 
@@ -248,6 +304,73 @@ def execute_mobiagent_task(task: str) -> dict[str, Any]:
         "memoryPath": str(memory_path) if memory_path else None,
         "result": result,
     }
+
+
+def recover_initial_state(run_dir: Path) -> None:
+    state.record("initial_state_recovery_start", {"runDir": str(run_dir), "steps": ["unlock", "home"]})
+
+    screenshot_path = run_dir / "initial_state_before_unlock.jpg"
+    try:
+        state.controller.screenshot(screenshot_path)
+        state.record(
+            "initial_state_recovery_screenshot",
+            {
+                "status": "ok",
+                "path": str(screenshot_path),
+                "screenSize": state.controller.screen_size,
+            },
+        )
+    except Exception as exc:
+        state.record(
+            "initial_state_recovery_screenshot",
+            {
+                "status": "error",
+                "path": str(screenshot_path),
+                "error": repr(exc),
+            },
+        )
+
+    errors: list[str] = []
+    steps = [
+        ("unlock", lambda: state.controller.swipe_with_coords(0.5, 0.86, 0.5, 0.18, 700)),
+        ("home", state.controller.home),
+    ]
+    started_at = time.monotonic()
+    for name, action in steps:
+        step_started_at = time.monotonic()
+        try:
+            action()
+            state.record(
+                "initial_state_recovery_step",
+                {
+                    "step": name,
+                    "status": "ok",
+                    "latencyMs": round((time.monotonic() - step_started_at) * 1000, 2),
+                },
+            )
+        except Exception as exc:
+            error = f"{name}: {exc!r}"
+            errors.append(error)
+            state.record(
+                "initial_state_recovery_step",
+                {
+                    "step": name,
+                    "status": "error",
+                    "error": error,
+                    "latencyMs": round((time.monotonic() - step_started_at) * 1000, 2),
+                },
+            )
+
+    result = {
+        "status": "error" if errors else "success",
+        "elapsedSeconds": round(time.monotonic() - started_at, 3),
+    }
+    if errors:
+        result["errors"] = errors
+        state.record("initial_state_recovery_result", result)
+        raise RuntimeError("Initial state recovery failed: " + "; ".join(errors))
+
+    state.record("initial_state_recovery_result", result)
 
 
 def try_replay_memory(
@@ -329,10 +452,14 @@ def configure_qwen_for_unmarked_screens() -> None:
 
 ## OpenHarmony local-agent execution requirements
 The current OpenHarmony backend is controlled through a device-side local agent.
-When no UI element index is available, do not output index-based CLICK or INPUT.
-Use coordinate actions instead. In Qwen action JSON, coordinates remain in the
+The current OpenHarmony screenshots often have no usable UI-element bounds.
+If the prompt says there are 0 visual annotation layers, or the target element
+has no visible numeric label, never output CLICK or LONG_PRESS with params.index.
+Use params.coordinate: [x, y] instead, where coordinates remain in the
 MobiAgent 0-1000 relative coordinate system; the runner converts them to
 absolute screenshot pixels before calling the local-agent controller.
+If the task names an application, prefer OPEN_APP with params.app_name over
+searching launcher icons by swiping through the home screen.
 OPEN_APP is supported for common app names such as settings and browser.
 The current input method only supports English/ASCII text without spaces.
 """
@@ -342,7 +469,7 @@ The current input method only supports English/ASCII text without spaces.
 
 async def send_command(websocket: WebSocket, command: AgentCommand) -> None:
     state.last_command = command
-    state.record("command", asdict(command))
+    state.record("command", state.mark_command_sent(command.id, command.action, command.params))
     await websocket.send_text(json.dumps(command.to_wire(), ensure_ascii=False))
 
 
@@ -354,19 +481,5 @@ async def send_wire_command(command: dict[str, Any]) -> None:
         params=command.get("params", {}),
         id=command["id"],
     )
-    state.record("command", command)
+    state.record("command", state.mark_command_sent(command["id"], command["action"], command.get("params", {})))
     await state.active_websocket.send_text(json.dumps(command, ensure_ascii=False))
-
-
-def summarize_payload(value: Any) -> Any:
-    if isinstance(value, dict):
-        summarized: dict[str, Any] = {}
-        for key, item in value.items():
-            if key == "base64" and isinstance(item, str):
-                summarized["base64Bytes"] = len(item)
-            else:
-                summarized[key] = summarize_payload(item)
-        return summarized
-    if isinstance(value, list):
-        return [summarize_payload(item) for item in value]
-    return value
