@@ -3,7 +3,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from guiagent.memory import TrajectoryMemoryStore, TrajectoryReplayer, task_key
+from guiagent.memory import GroundingDecision, TrajectoryMemoryStore, TrajectoryReplayer, task_key
 
 
 class FakeDevice:
@@ -41,6 +41,25 @@ class FakeDevice:
         self.calls.append(("app_start", package_name))
 
 
+class FakeGrounder:
+    def __init__(self, point=(9, 10)):
+        self.point = point
+        self.calls = []
+
+    def ground(self, action, screenshot_path=None):
+        self.calls.append((action, screenshot_path))
+        return self.point
+
+
+class FakeSkipGrounder:
+    def __init__(self):
+        self.calls = []
+
+    def ground(self, action, screenshot_path=None):
+        self.calls.append((action, screenshot_path))
+        return GroundingDecision(skip=True, reason="already on target screen")
+
+
 class TrajectoryMemoryTest(unittest.TestCase):
     def test_store_saves_successful_actions_by_normalized_task_key(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -76,6 +95,8 @@ class TrajectoryMemoryTest(unittest.TestCase):
             self.assertEqual(memory_path, store.memory_path(" 打开浏览器搜索OpenHarmony官网 "))
             memory = store.load("打开浏览器搜索OpenHarmony官网")
             self.assertEqual(memory["task_key"], task_key("打开浏览器搜索OpenHarmony官网"))
+            self.assertIn("embedding", memory)
+            self.assertIn("keywords", memory)
             self.assertEqual(memory["actions"][0], {"type": "open_app", "app_name": "browser", "reasoning": "open browser"})
             self.assertEqual(memory["actions"][1]["text"], "openharmony.cn")
             self.assertTrue((tmp_path / "memory" / "index.json").exists())
@@ -143,6 +164,34 @@ class TrajectoryMemoryTest(unittest.TestCase):
             self.assertIsNone(memory_path)
             self.assertFalse(store.memory_path("Open browser and search openharmony.cn").exists())
 
+    def test_store_rejects_wlan_memory_without_navigation_action(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            actions_path = tmp_path / "actions.json"
+            actions_path.write_text(
+                json.dumps(
+                    {
+                        "status": "success",
+                        "actions": [
+                            {"type": "open_app", "app_name": "settings"},
+                        ],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            store = TrajectoryMemoryStore(tmp_path / "memory")
+
+            memory_path = store.save_from_actions_file(
+                "Open settings, enter WLAN page, and report current WLAN status",
+                actions_path,
+                source_run_dir=tmp_path,
+            )
+
+            self.assertIsNone(memory_path)
+            self.assertFalse(
+                store.memory_path("Open settings, enter WLAN page, and report current WLAN status").exists()
+            )
+
     def test_store_records_replay_statistics(self):
         with tempfile.TemporaryDirectory() as tmp:
             tmp_path = Path(tmp)
@@ -169,6 +218,96 @@ class TrajectoryMemoryTest(unittest.TestCase):
             self.assertEqual(memory["replay_failure_count"], 1)
             self.assertEqual(memory["last_replay_error"], "stale UI")
             self.assertIn("last_replayed_at", memory)
+
+    def test_store_finds_fuzzy_match_with_embedding_and_reranker(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            actions_path = tmp_path / "actions.json"
+            actions_path.write_text(
+                json.dumps(
+                    {
+                        "status": "success",
+                        "actions": [
+                            {"type": "open_app", "app_name": "browser"},
+                            {"type": "click", "coordinate": [580, 80], "reasoning": "focus address bar"},
+                            {"type": "clear_text"},
+                            {"type": "input", "text": "openharmony.cn"},
+                        ],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            store = TrajectoryMemoryStore(tmp_path / "memory")
+            store.save_from_actions_file("Open browser and search openharmony.cn", actions_path, source_run_dir=tmp_path)
+
+            match = store.find(
+                "Open browser and visit openharmony.cn",
+                match_mode="fuzzy",
+                embedding_threshold=0.1,
+                rerank_threshold=0.1,
+            )
+
+            self.assertIsNotNone(match)
+            assert match is not None
+            self.assertEqual(match.match_mode, "fuzzy")
+            self.assertEqual(match.matched_task, "Open browser and search openharmony.cn")
+            self.assertGreater(match.score, 0)
+            self.assertGreater(match.rerank_score, 0)
+
+    def test_store_filters_fuzzy_candidates_below_rerank_threshold(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            actions_path = tmp_path / "actions.json"
+            actions_path.write_text(
+                json.dumps(
+                    {
+                        "status": "success",
+                        "actions": [{"type": "open_app", "app_name": "settings"}],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            store = TrajectoryMemoryStore(tmp_path / "memory")
+            store.save_from_actions_file("Open settings", actions_path, source_run_dir=tmp_path)
+
+            match = store.find(
+                "Open browser and search openharmony.cn",
+                match_mode="fuzzy",
+                embedding_threshold=0.0,
+                rerank_threshold=0.95,
+            )
+
+            self.assertIsNone(match)
+
+    def test_store_fuzzy_match_normalizes_wifi_synonym(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            actions_path = tmp_path / "actions.json"
+            actions_path.write_text(
+                json.dumps(
+                    {
+                        "status": "success",
+                        "actions": [
+                            {"type": "open_app", "app_name": "settings"},
+                            {"type": "click", "coordinate": [360, 307], "reasoning": "open WLAN row"},
+                        ],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            store = TrajectoryMemoryStore(tmp_path / "memory")
+            store.save_from_actions_file(
+                "Open settings, enter WLAN page, and report current WLAN status",
+                actions_path,
+                source_run_dir=tmp_path,
+            )
+
+            match = store.find("Open Settings and check Wi-Fi status", match_mode="fuzzy")
+
+            self.assertIsNotNone(match)
+            assert match is not None
+            self.assertEqual(match.match_mode, "fuzzy")
+            self.assertEqual(match.matched_task, "Open settings, enter WLAN page, and report current WLAN status")
 
     def test_replayer_executes_cached_actions(self):
         device = FakeDevice()
@@ -198,6 +337,41 @@ class TrajectoryMemoryTest(unittest.TestCase):
                 ("keyevent", "BACK"),
             ],
         )
+
+    def test_replayer_regrounds_click_actions_for_reasoning_replay(self):
+        device = FakeDevice()
+        grounder = FakeGrounder(point=(9, 10))
+        memory = {"actions": [{"type": "click", "coordinate": [100, 200], "reasoning": "tap search box"}]}
+
+        result = TrajectoryReplayer(
+            device,
+            action_delay=0,
+            replay_level="reasoning",
+            grounder=grounder,
+        ).replay(memory)
+
+        self.assertEqual(result.status, "success")
+        self.assertEqual(result.grounded_actions, 1)
+        self.assertEqual(device.calls, [("click", 9, 10)])
+        self.assertEqual(len(grounder.calls), 1)
+
+    def test_replayer_can_skip_pointer_action_after_reasoning_grounding(self):
+        device = FakeDevice()
+        grounder = FakeSkipGrounder()
+        memory = {"actions": [{"type": "click", "coordinate": [100, 200], "reasoning": "open WLAN row"}]}
+
+        result = TrajectoryReplayer(
+            device,
+            action_delay=0,
+            replay_level="reasoning",
+            grounder=grounder,
+        ).replay(memory)
+
+        self.assertEqual(result.status, "success")
+        self.assertEqual(result.grounded_actions, 0)
+        self.assertEqual(result.skipped_actions, 1)
+        self.assertEqual(device.calls, [])
+        self.assertEqual(len(grounder.calls), 1)
 
 
 if __name__ == "__main__":

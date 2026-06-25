@@ -74,8 +74,16 @@ def summarize_state(state: dict[str, Any]) -> str:
     if isinstance(runner_result, dict):
         source = runner_result.get("source")
         memory_mode = runner_result.get("memoryMode")
+        match_mode = runner_result.get("memoryMatchMode")
+        replay_level = runner_result.get("memoryReplayLevel")
         if source or memory_mode:
             source_text = f"{source or '-'}:{memory_mode or '-'}"
+            if match_mode or replay_level:
+                source_text += f":{match_mode or '-'}:{replay_level or '-'}"
+        result = runner_result.get("result")
+        if isinstance(result, dict) and isinstance(result.get("match"), dict):
+            match = result["match"]
+            source_text += f" matched={match.get('matched_task', '-')}"
     return f"runner={status} source={source_text} lastCommand={command_text} lastResult={result_text}"
 
 
@@ -126,10 +134,19 @@ def main() -> int:
             server_process = start_server(args.host, args.port)
 
         health = wait_for_server(args.server_url, args.server_timeout)
-        print(f"server ok model={health.get('model')} agentConnected={health.get('agentConnected')}", flush=True)
+        print(
+            "server ok "
+            f"model={health.get('model')} agentConnected={health.get('agentConnected')} "
+            f"memory={health.get('memoryMode')}:{health.get('memoryMatchMode')}:{health.get('memoryReplayLevel')}",
+            flush=True,
+        )
 
         health = wait_for_agent(args.server_url, args.agent_timeout)
-        print(f"agent connected model={health.get('model')}", flush=True)
+        print(
+            "agent connected "
+            f"model={health.get('model')} memory={health.get('memoryMode')}:{health.get('memoryMatchMode')}:{health.get('memoryReplayLevel')}",
+            flush=True,
+        )
 
         response = request_json("POST", f"{args.server_url}/task", {"task": args.task}, timeout=10)
         print(f"task submitted: {response.get('task')}", flush=True)

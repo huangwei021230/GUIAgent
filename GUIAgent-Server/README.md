@@ -65,6 +65,11 @@ GUIAGENT_SERVER_TASK=Observe the current screen and choose the next useful actio
 GUIAGENT_MEMORY_MODE=replay-or-run
 GUIAGENT_MEMORY_DIR=data/memory/openharmony_local_agent
 GUIAGENT_MEMORY_REPLAY_DELAY=0.2
+GUIAGENT_MEMORY_MATCH_MODE=exact
+GUIAGENT_MEMORY_REPLAY_LEVEL=all
+GUIAGENT_MEMORY_EMBEDDING_THRESHOLD=0.45
+GUIAGENT_MEMORY_RERANK_THRESHOLD=0.50
+GUIAGENT_MEMORY_MAX_CANDIDATES=5
 ```
 
 `QWEN_MODEL=qwen3.6-flash` is the current low-cost default.
@@ -90,8 +95,38 @@ Modes:
 - `replay`: only replay memory; fail when no cache exists.
 - `replay-or-run`: replay memory first, otherwise call the model and record.
 
+Matching:
+
+- `GUIAGENT_MEMORY_MATCH_MODE=exact`: use the normalized task hash. This is the
+  safest mode and matches the earlier implementation.
+- `GUIAGENT_MEMORY_MATCH_MODE=fuzzy`: retrieve candidates with a lightweight
+  local task embedding, rerank them with token/domain evidence, and replay the
+  best trajectory if it passes both thresholds. This is the AgentRR-like path for
+  similar tasks such as `search openharmony.cn` and `visit openharmony.cn`.
+
+Replay levels:
+
+- `GUIAGENT_MEMORY_REPLAY_LEVEL=all`: replay all cached primitive actions,
+  including cached click coordinates.
+- `GUIAGENT_MEMORY_REPLAY_LEVEL=reasoning`: replay non-pointer primitives
+  directly, but for click/long-click/double-click actions, send the cached
+  reasoning plus the current screenshot to Qwen and execute the freshly grounded
+  coordinate. If grounding fails, the replayer falls back to the cached
+  coordinate so `replay-or-run` can still proceed.
+
 `run_task.py` prints `source=memory_replay:<mode>` or
 `source=model_run:<mode>` when the final runner result is available.
+
+Example fuzzy/reasoning replay:
+
+```bash
+GUIAGENT_MEMORY_MODE=replay \
+GUIAGENT_MEMORY_MATCH_MODE=fuzzy \
+GUIAGENT_MEMORY_REPLAY_LEVEL=reasoning \
+python3 GUIAgent-Server/run_task.py \
+  --server-url http://127.0.0.1:8766 \
+  "Open browser and visit openharmony.cn"
+```
 
 ## Start the Server
 
@@ -152,6 +187,8 @@ once through trajectory memory:
 ```bash
 python3 GUIAgent-Server/compare_memory_replay.py \
   --start-oh-agent \
+  --memory-match-mode fuzzy \
+  --memory-replay-level reasoning \
   --task-timeout 300 \
   "Open browser and search openharmony.cn"
 ```

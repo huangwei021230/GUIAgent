@@ -26,6 +26,11 @@ class Settings:
     memory_mode: str = os.environ.get("GUIAGENT_MEMORY_MODE", "replay-or-run")
     memory_dir: Path = Path(os.environ.get("GUIAGENT_MEMORY_DIR", str(ROOT / "GUIAgent-PC" / "data" / "memory" / "openharmony_local_agent")))
     memory_replay_delay: float = float(os.environ.get("GUIAGENT_MEMORY_REPLAY_DELAY", "0.2"))
+    memory_match_mode: str = os.environ.get("GUIAGENT_MEMORY_MATCH_MODE", "exact")
+    memory_replay_level: str = os.environ.get("GUIAGENT_MEMORY_REPLAY_LEVEL", "all")
+    memory_embedding_threshold: float = float(os.environ.get("GUIAGENT_MEMORY_EMBEDDING_THRESHOLD", "0.45"))
+    memory_rerank_threshold: float = float(os.environ.get("GUIAGENT_MEMORY_RERANK_THRESHOLD", "0.50"))
+    memory_max_candidates: int = int(os.environ.get("GUIAGENT_MEMORY_MAX_CANDIDATES", "5"))
 
 
 settings = Settings()

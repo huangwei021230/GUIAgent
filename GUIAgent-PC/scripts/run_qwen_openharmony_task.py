@@ -91,6 +91,18 @@ def parse_args() -> argparse.Namespace:
         default=os.environ.get("GUIAGENT_MEMORY_DIR", "data/memory/openharmony"),
         help="Directory for task trajectory memory.",
     )
+    parser.add_argument(
+        "--memory-match-mode",
+        default=os.environ.get("GUIAGENT_MEMORY_MATCH_MODE", "exact"),
+        choices=["exact", "fuzzy"],
+        help="Trajectory memory retrieval mode.",
+    )
+    parser.add_argument(
+        "--memory-replay-level",
+        default=os.environ.get("GUIAGENT_MEMORY_REPLAY_LEVEL", "all"),
+        choices=["all", "reasoning"],
+        help="Replay all cached primitives or replay pointer reasoning with optional re-grounding.",
+    )
     parser.add_argument("--log-level", default="INFO", choices=["DEBUG", "INFO", "WARNING", "ERROR"])
     return parser.parse_args()
 
@@ -155,13 +167,15 @@ def main() -> int:
 
     memory_store = TrajectoryMemoryStore(args.memory_dir)
     if args.memory_mode in {"replay", "replay-or-run"}:
-        memory = memory_store.load(args.task)
-        if memory:
-            memory_path = memory_store.memory_path(args.task)
-            logging.info("Replaying cached trajectory: %s", memory_path)
-            replay_result = TrajectoryReplayer(device).replay(memory, memory_path)
+        match = memory_store.find(args.task, match_mode=args.memory_match_mode)
+        if match:
+            logging.info("Replaying cached trajectory: %s", match.path)
+            logging.info("Memory match: mode=%s matched_task=%s score=%.3f rerank=%.3f", match.match_mode, match.matched_task, match.score, match.rerank_score)
+            replay_result = TrajectoryReplayer(device, replay_level=args.memory_replay_level).replay(match.memory, match.path)
             replay_path = run_dir / "memory_replay_result.json"
-            replay_path.write_text(json.dumps(replay_result.to_dict(), ensure_ascii=False, indent=2), encoding="utf-8")
+            replay_payload = replay_result.to_dict()
+            replay_payload["match"] = match.to_dict()
+            replay_path.write_text(json.dumps(replay_payload, ensure_ascii=False, indent=2), encoding="utf-8")
             logging.info("Memory replay result saved: %s", replay_path)
             logging.info("Memory replay status: %s", replay_result.status)
             if replay_result.status == "success" or args.memory_mode == "replay":

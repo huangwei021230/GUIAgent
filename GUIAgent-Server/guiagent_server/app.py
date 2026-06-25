@@ -10,7 +10,7 @@ from pathlib import Path
 import sys
 import threading
 import time
-from typing import Any
+from typing import Any, Mapping
 
 from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
 from pydantic import BaseModel, Field
@@ -30,7 +30,7 @@ for path in (GUIAGENT_PC_ROOT, MOBIAGENT_RUNNER):
 
 from guiagent.adapters import MobiAgentDeviceAdapter
 from guiagent.controllers import LocalAgentConnectionError, OpenHarmonyLocalAgentController
-from guiagent.memory import TrajectoryMemoryStore, TrajectoryReplayer, validate_actions_for_task
+from guiagent.memory import GroundingDecision, TrajectoryMemoryStore, TrajectoryReplayer, validate_actions_for_task
 
 
 app = FastAPI(title="GUIAgent OpenHarmony Server")
@@ -117,6 +117,9 @@ async def health() -> dict[str, Any]:
         "agentConnected": state.agent_connected,
         "model": settings.qwen_model,
         "task": state.task,
+        "memoryMode": settings.memory_mode,
+        "memoryMatchMode": settings.memory_match_mode,
+        "memoryReplayLevel": settings.memory_replay_level,
         "tracePath": str(state.trace_recorder.path),
     }
 
@@ -247,7 +250,15 @@ async def handle_agent_message(websocket: WebSocket, raw: str) -> None:
 
 
 async def run_pc_runner(task: str) -> dict[str, Any]:
-    state.record("runner_start", {"task": task, "memoryMode": settings.memory_mode})
+    state.record(
+        "runner_start",
+        {
+            "task": task,
+            "memoryMode": settings.memory_mode,
+            "memoryMatchMode": settings.memory_match_mode,
+            "memoryReplayLevel": settings.memory_replay_level,
+        },
+    )
     try:
         result = await asyncio.to_thread(execute_mobiagent_task, task)
         state.runner_result = summarize_payload(result)
@@ -302,6 +313,8 @@ def execute_mobiagent_task(task: str) -> dict[str, Any]:
         "source": "model_run",
         "runDir": str(run_dir),
         "memoryMode": settings.memory_mode,
+        "memoryMatchMode": settings.memory_match_mode,
+        "memoryReplayLevel": settings.memory_replay_level,
         "memoryPath": str(memory_path) if memory_path else None,
         "result": result,
     }
@@ -374,6 +387,131 @@ def recover_initial_state(run_dir: Path) -> None:
     state.record("initial_state_recovery_result", result)
 
 
+class QwenActionGrounder:
+    """Ground cached click reasoning on the current screenshot."""
+
+    def __init__(self, task: str):
+        self.task = task
+
+    def ground(self, action: Mapping[str, Any], screenshot_path: Path | None = None) -> GroundingDecision | tuple[int, int] | None:
+        if not settings.dashscope_api_key or screenshot_path is None or not screenshot_path.exists():
+            return None
+
+        try:
+            from openai import OpenAI
+            from PIL import Image
+
+            with Image.open(screenshot_path) as image:
+                width, height = image.size
+            image_url = self._image_url(screenshot_path)
+            target = (
+                action.get("target_element")
+                or action.get("target")
+                or action.get("description")
+                or action.get("reasoning")
+                or json.dumps(action, ensure_ascii=False)
+            )
+            cached_coordinate = action.get("coordinate") or action.get("points")
+            client = OpenAI(api_key=settings.dashscope_api_key, base_url=settings.dashscope_base_url)
+            completion = client.chat.completions.create(
+                model=settings.qwen_model,
+                messages=[
+                    {
+                        "role": "system",
+                        "content": (
+                            "You are a GUI grounding model. Given the current OpenHarmony screenshot and "
+                            "a cached GUI action reasoning, return only JSON. If the target action is still needed, "
+                            'return {"coordinate":[x,y],"confidence":0.0} with a 0-1000 relative coordinate. '
+                            'If the current screen already satisfies the action target, or clicking would leave the '
+                            'desired page, return {"skip":true,"reason":"..."} instead. Do not include explanations.'
+                        ),
+                    },
+                    {
+                        "role": "user",
+                        "content": [
+                            {"type": "image_url", "image_url": {"url": image_url}},
+                            {
+                                "type": "text",
+                                "text": (
+                                    f"Task: {self.task}\n"
+                                    f"Cached action type: {action.get('type')}\n"
+                                    f"Cached target/reasoning: {target}\n"
+                                    f"Cached coordinate, if any: {cached_coordinate}\n"
+                                    "Return the center point to activate this target on the current screenshot."
+                                ),
+                            },
+                        ],
+                    },
+                ],
+                temperature=0,
+            )
+            content = completion.choices[0].message.content or ""
+            decision = self._parse_decision(content, width=width, height=height)
+            point = decision.coordinate if isinstance(decision, GroundingDecision) else decision
+            if isinstance(decision, GroundingDecision) and decision.skip:
+                state.record(
+                    "memory_reground_skip",
+                    {
+                        "task": self.task,
+                        "action": action.get("type"),
+                        "screenshotPath": str(screenshot_path),
+                        "reason": decision.reason,
+                    },
+                )
+                return decision
+            if point is not None:
+                state.record(
+                    "memory_reground",
+                    {
+                        "task": self.task,
+                        "action": action.get("type"),
+                        "screenshotPath": str(screenshot_path),
+                        "point": point,
+                    },
+                )
+            return decision
+        except Exception as exc:
+            state.record(
+                "memory_reground_failed",
+                {"task": self.task, "action": action.get("type"), "screenshotPath": str(screenshot_path), "error": repr(exc)},
+            )
+            return None
+
+    @staticmethod
+    def _image_url(path: Path) -> str:
+        import base64
+
+        suffix = path.suffix.lower()
+        mime = "image/png" if suffix == ".png" else "image/jpeg"
+        encoded = base64.b64encode(path.read_bytes()).decode("ascii")
+        return f"data:{mime};base64,{encoded}"
+
+    @staticmethod
+    def _parse_decision(content: str, *, width: int, height: int) -> GroundingDecision | None:
+        json_match = re.search(r"\{.*\}", content, flags=re.S)
+        if not json_match:
+            return None
+        payload = json.loads(json_match.group(0))
+        if payload.get("skip") is True:
+            return GroundingDecision(skip=True, reason=str(payload.get("reason", "skip requested by grounder")))
+        coordinate = payload.get("coordinate") or payload.get("point") or payload.get("position")
+        if isinstance(coordinate, Mapping):
+            raw_x = coordinate.get("x")
+            raw_y = coordinate.get("y")
+        elif isinstance(coordinate, (list, tuple)) and len(coordinate) >= 2:
+            raw_x, raw_y = coordinate[0], coordinate[1]
+        else:
+            return None
+        x = float(raw_x)
+        y = float(raw_y)
+        if 0 <= x <= 1000 and 0 <= y <= 1000:
+            x = x * width / 1000
+            y = y * height / 1000
+        x = max(0, min(width - 1, int(round(x))))
+        y = max(0, min(height - 1, int(round(y))))
+        return GroundingDecision(coordinate=(x, y), skip=False)
+
+
 def try_replay_memory(
     task: str,
     device: MobiAgentDeviceAdapter,
@@ -384,19 +522,28 @@ def try_replay_memory(
     if mode not in {"replay", "replay-or-run"}:
         return None
 
-    memory = memory_store.load(task)
-    if not memory:
+    match = memory_store.find(
+        task,
+        match_mode=settings.memory_match_mode,
+        embedding_threshold=settings.memory_embedding_threshold,
+        rerank_threshold=settings.memory_rerank_threshold,
+        max_candidates=settings.memory_max_candidates,
+    )
+    if not match:
         if mode == "replay":
             return {
                 "status": "error",
                 "source": "memory_replay",
                 "runDir": str(run_dir),
                 "memoryMode": mode,
+                "memoryMatchMode": settings.memory_match_mode,
+                "memoryReplayLevel": settings.memory_replay_level,
                 "result": {"error": f"No trajectory memory found for task: {task}"},
             }
         return None
 
-    memory_path = memory_store.memory_path(task)
+    memory = match.memory
+    memory_path = match.path
     validation_error = validate_actions_for_task(task, list(memory.get("actions", [])))
     if validation_error:
         result = {
@@ -404,17 +551,21 @@ def try_replay_memory(
             "action_count": len(memory.get("actions", [])),
             "error": f"invalid cached trajectory: {validation_error}",
             "memory_path": str(memory_path),
+            "match": match.to_dict(),
         }
         replay_path = run_dir / "memory_replay_result.json"
         replay_path.write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8")
-        memory_store.record_replay_result(task, success=False, error=result["error"])
+        memory_store.record_replay_result(match.matched_task, success=False, error=result["error"], memory_path=memory_path)
         state.record(
             "memory_replay_skipped",
             {
                 "task": task,
+                "matchedTask": match.matched_task,
                 "memoryPath": str(memory_path),
                 "reason": validation_error,
                 "memoryMode": mode,
+                "memoryMatchMode": settings.memory_match_mode,
+                "memoryReplayLevel": settings.memory_replay_level,
             },
         )
         if mode == "replay":
@@ -423,19 +574,31 @@ def try_replay_memory(
                 "source": "memory_replay",
                 "runDir": str(run_dir),
                 "memoryMode": mode,
+                "memoryMatchMode": settings.memory_match_mode,
+                "memoryReplayLevel": settings.memory_replay_level,
                 "memoryPath": str(memory_path),
                 "result": result,
             }
         return None
 
-    replay_result = TrajectoryReplayer(device, action_delay=settings.memory_replay_delay).replay(memory, memory_path)
+    grounder = QwenActionGrounder(task) if settings.memory_replay_level.lower() == "reasoning" else None
+    replay_result = TrajectoryReplayer(
+        device,
+        action_delay=settings.memory_replay_delay,
+        replay_level=settings.memory_replay_level,
+        grounder=grounder,
+        grounding_dir=run_dir,
+    ).replay(memory, memory_path)
     memory_store.record_replay_result(
-        task,
+        match.matched_task,
         success=replay_result.status == "success",
         error=replay_result.error,
+        memory_path=memory_path,
     )
     replay_path = run_dir / "memory_replay_result.json"
-    replay_path.write_text(json.dumps(replay_result.to_dict(), ensure_ascii=False, indent=2), encoding="utf-8")
+    replay_payload = replay_result.to_dict()
+    replay_payload["match"] = match.to_dict()
+    replay_path.write_text(json.dumps(replay_payload, ensure_ascii=False, indent=2), encoding="utf-8")
 
     if replay_result.status == "success" or mode == "replay":
         return {
@@ -443,11 +606,13 @@ def try_replay_memory(
             "source": "memory_replay",
             "runDir": str(run_dir),
             "memoryMode": mode,
+            "memoryMatchMode": settings.memory_match_mode,
+            "memoryReplayLevel": settings.memory_replay_level,
             "memoryPath": str(memory_path),
-            "result": replay_result.to_dict(),
+            "result": replay_payload,
         }
 
-    state.record("memory_replay_failed", replay_result.to_dict())
+    state.record("memory_replay_failed", replay_payload)
     return None
 
 
@@ -499,6 +664,8 @@ For settings, WLAN, Wi-Fi, or wifi tasks, use OPEN_APP with app_name settings
 as the first action. Do not swipe the launcher to search for the Settings icon.
 If Settings is open, there is no annotation layer, and the task asks for WLAN,
 click the WLAN row with params.coordinate [500, 240] instead of params.index.
+Do not emit DONE for a WLAN/settings task until the WLAN row has been clicked
+or the current screenshot clearly shows the WLAN page/status.
 For browser search tasks, do not assume the browser address bar is empty.
 Do not emit DONE for a browser search task until the requested query or URL
 has been typed into the address bar in the current run.
@@ -521,6 +688,7 @@ text before typing.
             task_text = str(getattr(self, "task_description", "")).lower()
             is_browser_search = "browser" in task_text and ("search" in task_text or "." in task_text)
             is_settings_task = "settings" in task_text or "wlan" in task_text or "wi-fi" in task_text or "wifi" in task_text
+            is_wlan_task = is_settings_task and ("wlan" in task_text or "wi-fi" in task_text or "wifi" in task_text)
 
             def browser_search_text() -> str:
                 text = " ".join(task_text.split())
@@ -561,6 +729,14 @@ text before typing.
                 input_actions = original_map_to_runner_actions(self, input_action_data, bounds_list, step_index)
                 return click_actions + clear_actions + input_actions
 
+            def wlan_navigation_actions():
+                click_action_data = {
+                    "reasoning": "Open the WLAN row in Settings before reporting WLAN status.",
+                    "action": "CLICK",
+                    "params": {"coordinate": [500, 240]},
+                }
+                return original_map_to_runner_actions(self, click_action_data, bounds_list, step_index)
+
             if is_settings_task and step_index == 1 and action_type != "OPEN_APP":
                 patched_action_data = {
                     "reasoning": (
@@ -574,7 +750,7 @@ text before typing.
 
             if (
                 is_settings_task
-                and ("wlan" in task_text or "wi-fi" in task_text or "wifi" in task_text)
+                and is_wlan_task
                 and action_type in {"CLICK", "TAP"}
                 and not bounds_list
                 and has_index
@@ -585,6 +761,18 @@ text before typing.
                 patched_params["coordinate"] = [500, 240]
                 patched_action_data["params"] = patched_params
                 return original_map_to_runner_actions(self, patched_action_data, bounds_list, step_index)
+
+            if action_type in {"DONE", "FINISH"} and is_wlan_task and step_index <= 2:
+                actions = []
+                if step_index == 1:
+                    open_action_data = {
+                        "reasoning": "Open Settings before entering the WLAN page.",
+                        "action": "OPEN_APP",
+                        "params": {"app_name": "settings"},
+                    }
+                    actions.extend(original_map_to_runner_actions(self, open_action_data, bounds_list, step_index))
+                actions.extend(wlan_navigation_actions())
+                return actions
 
             if (
                 action_type in {"CLICK", "TAP"}

@@ -111,6 +111,22 @@ In the server workflow, successful model runs save `actions.json` into
 `OpenHarmonyLocalAgentController` without another model call. Replay success and
 failure counts are written back into each memory file for later analysis.
 
+The current implementation supports two retrieval modes:
+
+- `exact`: normalized task text is hashed and used as the cache key.
+- `fuzzy`: task text is embedded with a dependency-free hashing embedder,
+  candidate trajectories are recalled by cosine similarity, then a lexical
+  reranker checks token/domain overlap before replay.
+
+It also supports two replay levels:
+
+- `all`: replay every cached primitive action exactly as stored.
+- `reasoning`: replay cached reasoning for pointer actions and let a pluggable
+  grounder map the target back to the current screenshot before clicking.
+
+This keeps the AgentRR-like ideas outside `third-party/MobiAgent`: MobiAgent
+still produces traces, while `GUIAgent-PC` owns retrieval, reranking, and replay.
+
 ## Scripts
 
 - `scripts/check_openharmony_primitives.py`

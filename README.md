@@ -139,8 +139,8 @@ server-side runner/model is responsible for generating the action sequence.
 
 The server path now reuses the Agent RR / Experience Memory idea for repeated
 OpenHarmony tasks. A successful model run writes a replayable primitive
-trajectory. Later runs with the same normalized task can replay cached actions
-directly through the local-agent controller before falling back to Qwen.
+trajectory. Later runs can replay cached actions directly through the
+local-agent controller before falling back to Qwen.
 
 Configuration:
 
@@ -148,6 +148,10 @@ Configuration:
 GUIAGENT_MEMORY_MODE=replay-or-run
 GUIAGENT_MEMORY_DIR=data/memory/openharmony_local_agent
 GUIAGENT_MEMORY_REPLAY_DELAY=0.2
+GUIAGENT_MEMORY_MATCH_MODE=exact
+GUIAGENT_MEMORY_REPLAY_LEVEL=all
+GUIAGENT_MEMORY_EMBEDDING_THRESHOLD=0.45
+GUIAGENT_MEMORY_RERANK_THRESHOLD=0.50
 ```
 
 Modes:
@@ -156,6 +160,13 @@ Modes:
 - `record`: always run the model and record successful trajectories.
 - `replay`: only replay an existing trajectory and fail if no cache exists.
 - `replay-or-run`: replay if cached; otherwise run the model and record success.
+
+`GUIAGENT_MEMORY_MATCH_MODE=exact` uses the normalized task hash. The optional
+`fuzzy` mode retrieves candidate trajectories with a local embedding and then
+reranks them with task-token/domain evidence, so similar requests can reuse the
+same successful trace. `GUIAGENT_MEMORY_REPLAY_LEVEL=reasoning` reuses cached
+reasoning for pointer actions and asks Qwen to ground those clicks on the
+current screenshot; `all` replays cached primitive coordinates directly.
 
 When replay succeeds, the server returns `source=memory_replay` in
 `runnerResult`, avoiding a model call and reducing repeated-task latency. When
