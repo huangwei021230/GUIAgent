@@ -41,6 +41,9 @@ class MobiAgentDeviceAdapter:
     def input(self, text: str) -> None:
         self.controller.input_text(text)
 
+    def clear_text(self, max_chars: int = 80) -> None:
+        self.controller.clear_text(max_chars=max_chars)
+
     def swipe(self, direction: str, scale: float = 0.5) -> None:
         self.controller.swipe(direction, scale)
 

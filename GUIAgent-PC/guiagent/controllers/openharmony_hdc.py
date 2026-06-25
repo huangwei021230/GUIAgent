@@ -111,6 +111,12 @@ KEY_ALIASES = {
     "POWER": "Power",
     "ENTER": "2054",
     "KEYCODE_ENTER": "2054",
+    "DEL": "2055",
+    "DELETE": "2055",
+    "BACKSPACE": "2055",
+    "KEYCODE_DEL": "2055",
+    "FORWARD_DEL": "2071",
+    "KEYCODE_FORWARD_DEL": "2071",
 }
 
 
@@ -294,6 +300,12 @@ class OpenHarmonyHdcController:
         x, y = self._last_point or self.default_input_point()
         self.ui_input("inputText", x, y, text)
         time.sleep(self.action_delay)
+
+    def clear_text(self, max_chars: int = 80) -> None:
+        for _ in range(max(1, min(int(max_chars), 200))):
+            self.ui_input("keyEvent", KEY_ALIASES["DEL"])
+            self.ui_input("keyEvent", KEY_ALIASES["FORWARD_DEL"])
+        time.sleep(min(self.action_delay, 0.3))
 
     @staticmethod
     def _validate_input_text(text: str) -> None:

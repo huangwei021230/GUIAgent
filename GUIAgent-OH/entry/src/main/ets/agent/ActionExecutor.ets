@@ -57,6 +57,14 @@ interface InputTextPayload {
   code: number;
 }
 
+interface ClearTextPayload {
+  x: number;
+  y: number;
+  maxChars: number;
+  backend: string;
+  code: number;
+}
+
 interface KeyEventPayload {
   key: string;
   keyCode: number;
@@ -125,7 +133,8 @@ export class ActionExecutor {
       'back',
       'home',
       'wait',
-      'ping'
+      'ping',
+      'clear_text'
     ];
     return base.concat(this.inputExecutor.capabilities).join(',');
   }
@@ -147,6 +156,8 @@ export class ActionExecutor {
           return this.swipe(command.params);
         case 'input':
           return this.input(command.params);
+        case 'clear_text':
+          return this.clearText(command.params);
         case 'back':
           return this.back();
         case 'home':
@@ -320,6 +331,32 @@ export class ActionExecutor {
     return result;
   }
 
+  private async clearText(params: JsonMap | undefined): Promise<AgentResult> {
+    const point = valueAsPoint(params, this.lastPoint);
+    const maxChars = Math.max(1, Math.min(Math.round(valueAsNumber(params, 'maxChars', 80)), 200));
+    await this.inputExecutor.click(point);
+    await this.delay(120);
+    let status = await this.inputExecutor.keyEvent('DEL', 2055);
+    for (let index = 0; index < maxChars; index += 1) {
+      status = await this.inputExecutor.keyEvent('DEL', 2055);
+      status = await this.inputExecutor.keyEvent('FORWARD_DEL', 2071);
+    }
+    this.lastPoint = point;
+    const payload: ClearTextPayload = {
+      x: point.x,
+      y: point.y,
+      maxChars: maxChars,
+      backend: status.backend,
+      code: status.code
+    };
+    return {
+      ok: true,
+      action: 'clear_text',
+      message: 'cleared text',
+      data: payload
+    };
+  }
+
   private async back(): Promise<AgentResult> {
     const status = await this.inputExecutor.keyEvent('BACK', 2);
     return {
@@ -380,6 +417,12 @@ export class ActionExecutor {
   private defaultKeyCode(key: string): number {
     if (key === 'ENTER' || key === 'KEYCODE_ENTER') {
       return 2054;
+    }
+    if (key === 'DEL' || key === 'DELETE' || key === 'BACKSPACE' || key === 'KEYCODE_DEL') {
+      return 2055;
+    }
+    if (key === 'FORWARD_DEL' || key === 'KEYCODE_FORWARD_DEL') {
+      return 2071;
     }
     if (key === 'BACK' || key === 'KEYCODE_BACK') {
       return 2;

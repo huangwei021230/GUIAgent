@@ -42,6 +42,16 @@ class OpenHarmonyHdcControllerTest(unittest.TestCase):
         self.controller.keyevent("BACK")
         self.assertEqual(self.controller.commands[-1], ["shell", "uitest", "uiInput", "keyEvent", "Back"])
 
+    def test_clear_text_uses_delete_and_forward_delete(self):
+        self.controller.clear_text(max_chars=1)
+        self.assertEqual(
+            self.controller.commands[-2:],
+            [
+                ["shell", "uitest", "uiInput", "keyEvent", "2055"],
+                ["shell", "uitest", "uiInput", "keyEvent", "2071"],
+            ],
+        )
+
     def test_screenshot_falls_through_hdc_file_recv(self):
         target = Path(__file__).with_suffix(".png")
         try:

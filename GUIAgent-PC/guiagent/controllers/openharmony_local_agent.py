@@ -162,6 +162,23 @@ class OpenHarmonyLocalAgentController:
         self._execute("input", params)
         time.sleep(self.action_delay)
 
+    def clear_text(self, max_chars: int = 80) -> None:
+        safe_max_chars = max(1, min(int(max_chars), 200))
+        params: dict[str, Any] = {"maxChars": safe_max_chars}
+        if self._last_point:
+            params["x"], params["y"] = self._last_point
+        try:
+            self._execute("clear_text", params)
+        except LocalAgentCommandError as exc:
+            if "unsupported action" not in str(exc):
+                raise
+            if self._last_point:
+                self._execute("click", {"x": self._last_point[0], "y": self._last_point[1]})
+            for _ in range(safe_max_chars):
+                self._execute("keyevent", {"key": "DEL", "keyCode": 2055})
+                self._execute("keyevent", {"key": "FORWARD_DEL", "keyCode": 2071})
+        time.sleep(min(self.action_delay, 0.3))
+
     def swipe(self, direction: str, scale: float = 0.5) -> None:
         width, height = self.get_screen_size()
         cx, cy = width // 2, height // 2
@@ -259,6 +276,10 @@ class OpenHarmonyLocalAgentController:
     def _key_code(key: str) -> int:
         if key in {"ENTER", "KEYCODE_ENTER"}:
             return 2054
+        if key in {"DEL", "DELETE", "BACKSPACE", "KEYCODE_DEL"}:
+            return 2055
+        if key in {"FORWARD_DEL", "KEYCODE_FORWARD_DEL"}:
+            return 2071
         return 0
 
     def _execute(self, action: str, params: dict[str, Any], timeout: float | None = None) -> dict[str, Any]:

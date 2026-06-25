@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 from datetime import datetime
 from pathlib import Path
 import sys
@@ -29,7 +30,7 @@ for path in (GUIAGENT_PC_ROOT, MOBIAGENT_RUNNER):
 
 from guiagent.adapters import MobiAgentDeviceAdapter
 from guiagent.controllers import LocalAgentConnectionError, OpenHarmonyLocalAgentController
-from guiagent.memory import TrajectoryMemoryStore, TrajectoryReplayer
+from guiagent.memory import TrajectoryMemoryStore, TrajectoryReplayer, validate_actions_for_task
 
 
 app = FastAPI(title="GUIAgent OpenHarmony Server")
@@ -396,6 +397,37 @@ def try_replay_memory(
         return None
 
     memory_path = memory_store.memory_path(task)
+    validation_error = validate_actions_for_task(task, list(memory.get("actions", [])))
+    if validation_error:
+        result = {
+            "status": "error",
+            "action_count": len(memory.get("actions", [])),
+            "error": f"invalid cached trajectory: {validation_error}",
+            "memory_path": str(memory_path),
+        }
+        replay_path = run_dir / "memory_replay_result.json"
+        replay_path.write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8")
+        memory_store.record_replay_result(task, success=False, error=result["error"])
+        state.record(
+            "memory_replay_skipped",
+            {
+                "task": task,
+                "memoryPath": str(memory_path),
+                "reason": validation_error,
+                "memoryMode": mode,
+            },
+        )
+        if mode == "replay":
+            return {
+                "status": "error",
+                "source": "memory_replay",
+                "runDir": str(run_dir),
+                "memoryMode": mode,
+                "memoryPath": str(memory_path),
+                "result": result,
+            }
+        return None
+
     replay_result = TrajectoryReplayer(device, action_delay=settings.memory_replay_delay).replay(memory, memory_path)
     memory_store.record_replay_result(
         task,
@@ -446,6 +478,7 @@ def update_memory_after_run(
 
 
 def configure_qwen_for_unmarked_screens() -> None:
+    import base_task
     import providers.qwen.qwen_task as qwen_task
 
     coordinate_note = """
@@ -462,9 +495,156 @@ If the task names an application, prefer OPEN_APP with params.app_name over
 searching launcher icons by swiping through the home screen.
 OPEN_APP is supported for common app names such as settings and browser.
 The current input method only supports English/ASCII text without spaces.
+For settings, WLAN, Wi-Fi, or wifi tasks, use OPEN_APP with app_name settings
+as the first action. Do not swipe the launcher to search for the Settings icon.
+If Settings is open, there is no annotation layer, and the task asks for WLAN,
+click the WLAN row with params.coordinate [500, 240] instead of params.index.
+For browser search tasks, do not assume the browser address bar is empty.
+Do not emit DONE for a browser search task until the requested query or URL
+has been typed into the address bar in the current run.
+If there is no annotation layer, click the browser address bar with
+params.coordinate [580, 80], then use INPUT with the exact ASCII URL or query
+text from the task. The OpenHarmony adapter will clear any existing address bar
+text before typing.
 """
     if "OpenHarmony local-agent execution requirements" not in qwen_task.SYSTEM_PROMPT:
         qwen_task.SYSTEM_PROMPT = qwen_task.SYSTEM_PROMPT + coordinate_note
+
+    if not getattr(qwen_task.QwenTask, "_guiagent_openharmony_patch", False):
+        original_map_to_runner_actions = qwen_task.QwenTask._map_to_runner_actions
+
+        def patched_map_to_runner_actions(self, action_data, bounds_list, step_index):
+            action_type = str(action_data.get("action", "")).upper().strip()
+            params = dict(action_data.get("params", {}) or {})
+            has_coordinate = params.get("coordinate") is not None or params.get("position") is not None
+            has_index = params.get("index") is not None
+            task_text = str(getattr(self, "task_description", "")).lower()
+            is_browser_search = "browser" in task_text and ("search" in task_text or "." in task_text)
+            is_settings_task = "settings" in task_text or "wlan" in task_text or "wi-fi" in task_text or "wifi" in task_text
+
+            def browser_search_text() -> str:
+                text = " ".join(task_text.split())
+                for marker in ("search for ", "search ", "query ", "look up ", "find "):
+                    index = text.rfind(marker)
+                    if index >= 0:
+                        text = text[index + len(marker) :]
+                        break
+                text = re.split(
+                    r"\s+(?:in|from|using|via|with)\s+(?:the\s+)?(?:address|search|browser)\b",
+                    text,
+                    maxsplit=1,
+                    flags=re.I,
+                )[0]
+                return text.strip(" '\".,;:!?") or "openharmony"
+
+            def browser_search_actions(search_text: str):
+                click_action_data = {
+                    "reasoning": "Focus the browser address bar before replacing any existing URL or query text.",
+                    "action": "CLICK",
+                    "params": {"coordinate": [580, 80]},
+                }
+                click_actions = original_map_to_runner_actions(self, click_action_data, bounds_list, step_index)
+                clear_actions = [
+                    {
+                        "type": "clear_text",
+                        "params": {
+                            "maxChars": 80,
+                            "reasoning": "Clear any existing browser address bar text before typing the task target.",
+                        },
+                    }
+                ]
+                input_action_data = {
+                    "reasoning": "Type the requested browser search text into the address bar.",
+                    "action": "INPUT",
+                    "params": {"text": search_text},
+                }
+                input_actions = original_map_to_runner_actions(self, input_action_data, bounds_list, step_index)
+                return click_actions + clear_actions + input_actions
+
+            if is_settings_task and step_index == 1 and action_type != "OPEN_APP":
+                patched_action_data = {
+                    "reasoning": (
+                        "Open Settings directly through the OpenHarmony app mapping instead of "
+                        "searching launcher icons."
+                    ),
+                    "action": "OPEN_APP",
+                    "params": {"app_name": "settings"},
+                }
+                return original_map_to_runner_actions(self, patched_action_data, bounds_list, step_index)
+
+            if (
+                is_settings_task
+                and ("wlan" in task_text or "wi-fi" in task_text or "wifi" in task_text)
+                and action_type in {"CLICK", "TAP"}
+                and not bounds_list
+                and has_index
+                and not has_coordinate
+            ):
+                patched_action_data = dict(action_data)
+                patched_params = {key: value for key, value in params.items() if key != "index"}
+                patched_params["coordinate"] = [500, 240]
+                patched_action_data["params"] = patched_params
+                return original_map_to_runner_actions(self, patched_action_data, bounds_list, step_index)
+
+            if (
+                action_type in {"CLICK", "TAP"}
+                and not bounds_list
+                and has_index
+                and not has_coordinate
+                and is_browser_search
+            ):
+                patched_action_data = dict(action_data)
+                patched_params = {key: value for key, value in params.items() if key != "index"}
+                patched_params["coordinate"] = [580, 80]
+                patched_action_data["params"] = patched_params
+                return original_map_to_runner_actions(self, patched_action_data, bounds_list, step_index)
+
+            if action_type in {"DONE", "FINISH"} and is_browser_search and step_index <= 2:
+                actions = []
+                if step_index == 1:
+                    open_action_data = {
+                        "reasoning": "Open the browser before executing the requested search.",
+                        "action": "OPEN_APP",
+                        "params": {"app_name": "browser"},
+                    }
+                    actions.extend(original_map_to_runner_actions(self, open_action_data, bounds_list, step_index))
+                actions.extend(browser_search_actions(browser_search_text()))
+                return actions
+
+            if action_type in {"INPUT", "TYPE", "INPUT_TEXT"} and is_browser_search:
+                search_text = str(
+                    params.get("text")
+                    or params.get("content")
+                    or params.get("value")
+                    or params.get("query")
+                    or browser_search_text()
+                )
+                return browser_search_actions(search_text)
+
+            return original_map_to_runner_actions(self, action_data, bounds_list, step_index)
+
+        qwen_task.QwenTask._map_to_runner_actions = patched_map_to_runner_actions
+        qwen_task.QwenTask._guiagent_openharmony_patch = True
+
+    base_task.ACTION_TYPE_ALIASES["clear_text"] = "clear_text"
+    base_task.ACTION_LABELS["clear_text"] = "Clear Text"
+    if not getattr(base_task.BaseTask, "_guiagent_clear_text_patch", False):
+        original_perform_action = base_task.BaseTask._perform_action
+
+        def patched_perform_action(self, action_type, params):
+            if str(action_type).lower() == "clear_text":
+                max_chars = int(params.get("maxChars", params.get("max_chars", 80)))
+                if hasattr(self.device, "clear_text"):
+                    self.device.clear_text(max_chars=max_chars)
+                else:
+                    for _ in range(max(1, min(max_chars, 200))):
+                        self.device.keyevent("DEL")
+                        self.device.keyevent("FORWARD_DEL")
+                return
+            return original_perform_action(self, action_type, params)
+
+        base_task.BaseTask._perform_action = patched_perform_action
+        base_task.BaseTask._guiagent_clear_text_patch = True
 
 
 async def send_command(websocket: WebSocket, command: AgentCommand) -> None:

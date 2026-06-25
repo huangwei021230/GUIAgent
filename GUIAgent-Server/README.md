@@ -144,6 +144,29 @@ The script performs these steps:
 
 It does not call `/command` and does not decide `click` or `input` actions.
 
+## Compare Model Run vs Memory Replay
+
+Use `compare_memory_replay.py` to benchmark a task once through the model and
+once through trajectory memory:
+
+```bash
+python3 GUIAgent-Server/compare_memory_replay.py \
+  --start-oh-agent \
+  --task-timeout 300 \
+  "Open browser and search openharmony.cn"
+```
+
+The script starts the server twice on the same port:
+
+- `GUIAGENT_MEMORY_MODE=record`: force a model/MobiAgent run and record the
+  successful trajectory.
+- `GUIAGENT_MEMORY_MODE=replay`: force memory replay only.
+
+It writes `comparison.json` plus per-run server logs under
+`data/traces/memory_compare/<timestamp>/`. Stop any already running server on
+the target port before using this script, because memory mode is read when the
+server process starts.
+
 ## APIs
 
 ### `GET /health`

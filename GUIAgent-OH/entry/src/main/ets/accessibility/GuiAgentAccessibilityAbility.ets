@@ -6,7 +6,7 @@ import { AgentClient } from '../agent/AgentClient';
 import { AccessibilityInputExecutor } from '../agent/input/AccessibilityInputExecutor';
 
 const ACCESSIBILITY_COMPONENT_ID = 'guiagent-accessibility';
-const DEFAULT_SERVER_URL = 'ws://192.168.60.126:8766/agent';
+const DEFAULT_SERVER_URL = 'ws://127.0.0.1:8766/agent';
 
 export default class GuiAgentAccessibilityAbility extends AccessibilityExtensionAbility {
   private client?: AgentClient;

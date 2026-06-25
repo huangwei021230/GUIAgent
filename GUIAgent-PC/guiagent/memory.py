@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import time
 from dataclasses import dataclass
 from datetime import datetime
@@ -24,6 +25,7 @@ SUPPORTED_REPLAY_ACTIONS = {
     "input",
     "set_text",
     "input_text",
+    "clear_text",
     "swipe",
     "scroll",
     "back",
@@ -35,6 +37,16 @@ SUPPORTED_REPLAY_ACTIONS = {
     "wait",
 }
 
+TEXT_REPLAY_ACTIONS = {
+    "type",
+    "input",
+    "set_text",
+    "input_text",
+}
+
+DOMAIN_RE = re.compile(r"\b(?:https?://)?(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,}(?:/[^\s]*)?", re.I)
+SEARCH_HINT_RE = re.compile(r"\b(search|query|look\s+up|find)\b", re.I)
+
 
 def normalize_task(task: str) -> str:
     return " ".join(task.strip().lower().split())
@@ -42,6 +54,46 @@ def normalize_task(task: str) -> str:
 
 def task_key(task: str) -> str:
     return hashlib.sha1(normalize_task(task).encode("utf-8")).hexdigest()[:16]
+
+
+def validate_actions_for_task(task: str, actions: list[Mapping[str, Any]]) -> str | None:
+    if not actions:
+        return "no replayable actions"
+
+    required_texts = _required_input_texts(task)
+    if not required_texts:
+        return None
+
+    for required_text in required_texts:
+        matching_input_index = next(
+            (
+                index
+                for index, action in enumerate(actions)
+                if str(action.get("type", "")).lower() in TEXT_REPLAY_ACTIONS
+                and required_text in str(action.get("text", "")).lower()
+            ),
+            -1,
+        )
+        if matching_input_index < 0:
+            return f"missing required input text for replay: {required_text}"
+        if not any(str(action.get("type", "")).lower() == "clear_text" for action in actions[:matching_input_index]):
+            return f"missing clear_text before input for replay: {required_text}"
+    return None
+
+
+def _required_input_texts(task: str) -> list[str]:
+    normalized = normalize_task(task)
+    domains = [_clean_required_text(match.group(0)) for match in DOMAIN_RE.finditer(normalized)]
+    domains = [domain for domain in domains if domain]
+    if domains:
+        return domains
+    if SEARCH_HINT_RE.search(normalized):
+        return [""]
+    return []
+
+
+def _clean_required_text(value: str) -> str:
+    return value.lower().removeprefix("http://").removeprefix("https://").rstrip(".,;:!?)]}")
 
 
 @dataclass(frozen=True)
@@ -112,7 +164,8 @@ class TrajectoryMemoryStore:
 
         actions = [self._normalize_action(action) for action in data.get("actions", [])]
         actions = [action for action in actions if action and action["type"] in SUPPORTED_REPLAY_ACTIONS]
-        if not actions:
+        validation_error = validate_actions_for_task(task, actions)
+        if validation_error:
             return None
 
         now = datetime.now().isoformat(timespec="seconds")
@@ -216,6 +269,14 @@ class TrajectoryReplayer:
         elif action_type in {"type", "input", "set_text", "input_text"}:
             self.device.input(str(action.get("text", "")))
             self.device.keyevent("ENTER")
+        elif action_type == "clear_text":
+            max_chars = int(action.get("max_chars", action.get("maxChars", 80)))
+            if hasattr(self.device, "clear_text"):
+                self.device.clear_text(max_chars=max_chars)
+            else:
+                for _ in range(max(1, min(max_chars, 200))):
+                    self.device.keyevent("DEL")
+                    self.device.keyevent("FORWARD_DEL")
         elif action_type in {"swipe", "scroll"}:
             if "direction" in action:
                 self.device.swipe(str(action["direction"]), float(action.get("scale", 0.5)))

@@ -22,6 +22,9 @@ class FakeDevice:
     def input(self, text):
         self.calls.append(("input", text))
 
+    def clear_text(self, max_chars=80):
+        self.calls.append(("clear_text", max_chars))
+
     def keyevent(self, key):
         self.calls.append(("keyevent", key))
 
@@ -87,6 +90,59 @@ class TrajectoryMemoryTest(unittest.TestCase):
             actions_path.write_text(json.dumps({"status": "success", "actions": []}), encoding="utf-8")
             self.assertIsNone(store.save_from_actions_file("task", actions_path, source_run_dir=tmp))
 
+    def test_store_rejects_search_memory_without_required_input(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            actions_path = tmp_path / "actions.json"
+            actions_path.write_text(
+                json.dumps(
+                    {
+                        "status": "success",
+                        "actions": [
+                            {"type": "open_app", "app_name": "browser"},
+                        ],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            store = TrajectoryMemoryStore(tmp_path / "memory")
+
+            memory_path = store.save_from_actions_file(
+                "Open browser and search openharmony.cn",
+                actions_path,
+                source_run_dir=tmp_path,
+            )
+
+            self.assertIsNone(memory_path)
+            self.assertFalse(store.memory_path("Open browser and search openharmony.cn").exists())
+
+    def test_store_rejects_search_memory_without_clear_text_before_input(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            actions_path = tmp_path / "actions.json"
+            actions_path.write_text(
+                json.dumps(
+                    {
+                        "status": "success",
+                        "actions": [
+                            {"type": "open_app", "app_name": "browser"},
+                            {"type": "input_text", "text": "openharmony.cn"},
+                        ],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            store = TrajectoryMemoryStore(tmp_path / "memory")
+
+            memory_path = store.save_from_actions_file(
+                "Open browser and search openharmony.cn",
+                actions_path,
+                source_run_dir=tmp_path,
+            )
+
+            self.assertIsNone(memory_path)
+            self.assertFalse(store.memory_path("Open browser and search openharmony.cn").exists())
+
     def test_store_records_replay_statistics(self):
         with tempfile.TemporaryDirectory() as tmp:
             tmp_path = Path(tmp)
@@ -120,6 +176,7 @@ class TrajectoryMemoryTest(unittest.TestCase):
             "actions": [
                 {"type": "open_app", "app_name": "browser"},
                 {"type": "click", "coordinate": [100, 200]},
+                {"type": "clear_text", "maxChars": 8},
                 {"type": "input", "text": "openharmony.cn"},
                 {"type": "scroll", "start_coordinate": [300, 900], "end_coordinate": [300, 200]},
                 {"type": "back"},
@@ -134,6 +191,7 @@ class TrajectoryMemoryTest(unittest.TestCase):
             [
                 ("start_app", "browser"),
                 ("click", 100, 200),
+                ("clear_text", 8),
                 ("input", "openharmony.cn"),
                 ("keyevent", "ENTER"),
                 ("swipe_with_coords", 300, 900, 300, 200),

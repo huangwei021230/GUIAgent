@@ -3,14 +3,13 @@
     "signingConfigs": [
       {
         "name": "default",
-        "type": "HarmonyOS",
         "material": {
-          "certpath": "E:/Projects/GUIAgent/GUIAgent-OH/signing/OpenHarmonyApplicationReleaseChain.cer",
+          "certpath": "signing/OpenHarmonyApplicationReleaseChain.cer",
           "keyAlias": "openharmony application release",
           "keyPassword": "000000160737b6c9f81e64f4b5a869eb0f878d0b6c89db4578ff4fa707186f4510dad3e13354",
-          "profile": "E:/Projects/GUIAgent/GUIAgent-OH/signing/guiagent-system-core-debug-profile.p7b",
+          "profile": "signing/guiagent-system-core-debug-profile.p7b",
           "signAlg": "SHA256withECDSA",
-          "storeFile": "E:/Projects/GUIAgent/GUIAgent-OH/signing/OpenHarmony.p12",
+          "storeFile": "signing/OpenHarmony.p12",
           "storePassword": "000000160737b6c9f81e64f4b5a869eb0f878d0b6c89db4578ff4fa707186f4510dad3e13354"
         }
       }

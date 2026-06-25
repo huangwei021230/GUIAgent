@@ -62,6 +62,15 @@ class LocalAgentControllerTest(unittest.TestCase):
         self.assertEqual(self.sent[-1]["action"], "keyevent")
         self.assertEqual(self.sent[-1]["params"], {"key": "ENTER", "keyCode": 2054})
 
+    def test_keyevent_delete_sends_keyevent_command(self):
+        self.controller.keyevent("BACKSPACE")
+        self.assertEqual(self.sent[-1]["action"], "keyevent")
+        self.assertEqual(self.sent[-1]["params"], {"key": "BACKSPACE", "keyCode": 2055})
+
+        self.controller.keyevent("FORWARD_DEL")
+        self.assertEqual(self.sent[-1]["action"], "keyevent")
+        self.assertEqual(self.sent[-1]["params"], {"key": "FORWARD_DEL", "keyCode": 2071})
+
     def test_browser_start_uses_installed_openharmony_bundle_and_ability(self):
         self.controller.start_app("browser")
         self.assertEqual(self.sent[-1]["action"], "start_app")
@@ -83,6 +92,42 @@ class LocalAgentControllerTest(unittest.TestCase):
         self.controller.input_text("openharmony.cn")
         self.assertEqual(self.sent[-1]["action"], "input")
         self.assertEqual(self.sent[-1]["params"], {"text": "openharmony.cn", "x": 10, "y": 20})
+
+    def test_clear_text_uses_last_clicked_point(self):
+        self.controller.click(10, 20)
+        self.controller.clear_text(max_chars=12)
+        self.assertEqual(self.sent[-1]["action"], "clear_text")
+        self.assertEqual(self.sent[-1]["params"], {"maxChars": 12, "x": 10, "y": 20})
+
+    def test_clear_text_falls_back_to_delete_keyevents_for_older_agent(self):
+        self.controller.detach()
+        self.sent = []
+
+        async def sender(command):
+            self.sent.append(command)
+            if command["action"] == "clear_text":
+                payload = {
+                    "ok": False,
+                    "action": command["action"],
+                    "message": "unsupported action: clear_text",
+                    "data": {},
+                }
+            else:
+                payload = {
+                    "ok": True,
+                    "action": command["action"],
+                    "message": "ok",
+                    "data": {},
+                }
+            self.controller.handle_result({"id": command["id"], "payload": payload})
+
+        self.controller.attach(self.loop, sender)
+        self.controller.click(10, 20)
+        self.controller.clear_text(max_chars=1)
+
+        self.assertEqual([command["action"] for command in self.sent[-4:]], ["clear_text", "click", "keyevent", "keyevent"])
+        self.assertEqual(self.sent[-2]["params"], {"key": "DEL", "keyCode": 2055})
+        self.assertEqual(self.sent[-1]["params"], {"key": "FORWARD_DEL", "keyCode": 2071})
 
     def test_screenshot_writes_image_and_updates_size(self):
         with tempfile.TemporaryDirectory() as tmp:

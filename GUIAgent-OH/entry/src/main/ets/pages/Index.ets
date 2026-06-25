@@ -256,7 +256,7 @@ struct Index {
         Text('Capabilities')
           .fontSize(15)
           .fontWeight(FontWeight.Medium)
-        Text('global_ui_screenshot, agent_ui_screenshot, start_app, click, long_click, swipe, input, back, home, keyevent, wait, ping, system_input_control')
+        Text('global_ui_screenshot, agent_ui_screenshot, start_app, click, long_click, swipe, input, clear_text, back, home, keyevent, wait, ping, system_input_control')
           .fontSize(13)
           .fontColor('#333333')
         Text('Screen capture uses SDK 13 system API. Local control is request-driven through system input event injection.')

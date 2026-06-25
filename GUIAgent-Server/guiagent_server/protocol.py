@@ -12,6 +12,7 @@ AgentAction = Literal[
     "long_click",
     "swipe",
     "input",
+    "clear_text",
     "back",
     "home",
     "keyevent",
